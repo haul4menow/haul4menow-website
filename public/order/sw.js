@@ -2,7 +2,7 @@
 // Caches the app shell so the installed app opens fast and standalone;
 // windows, orders and tracking always go to the network so availability
 // and order status are never stale.
-const CACHE = "h4m-order-v1";
+const CACHE = "h4m-order-v2";
 const SHELL = [
   "/order",
   "/order/manifest.webmanifest",

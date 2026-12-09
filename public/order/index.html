@@ -58,8 +58,13 @@
       .tabs { display: flex; gap: 8px; margin-bottom: 6px; }
       .tabs button { flex: 1; font-weight: 700; }
       .tabs button.active { background: var(--gold); border-color: var(--gold); color: #000; }
-      .svc { display: flex; gap: 8px; margin: 10px 0 4px; }
-      .svc button { flex: 1; font-weight: 700; font-size: 14px; padding: 10px 6px; }
+      .svc { display: flex; gap: 8px; margin: 10px 0 4px; flex-wrap: wrap; }
+      .svc button { flex: 1 1 40%; font-weight: 700; font-size: 14px; padding: 10px 6px; }
+      .group-title { font-weight: 700; color: var(--gold); margin: 14px 0 2px; font-size: 14px; text-transform: uppercase; letter-spacing: .04em; }
+      .group-title:first-child { margin-top: 0; }
+      .check { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-weight: 600; cursor: pointer; }
+      .check input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--gold); flex: none; }
+      .check .muted { font-weight: 400; }
       .svc button.active { background: var(--gold); border-color: var(--gold); color: #000; }
       .card {
         background: var(--panel); border: 1px solid var(--line);
@@ -134,6 +139,7 @@
         <h2>What do you need?</h2>
         <div class="svc">
           <button data-svc="removal" class="active">Junk removal</button>
+          <button data-svc="items">Single items</button>
           <button data-svc="assembly">Assembly</button>
           <button data-svc="mattress">Mattress set-up</button>
         </div>
@@ -141,6 +147,11 @@
         <div id="svc-removal">
           <p class="lede">Priced by how much of the truck your items fill. Final price is confirmed before we start — no surprises.</p>
           <div class="card" id="loads"></div>
+        </div>
+
+        <div id="svc-items" class="hidden">
+          <p class="lede">Just one or a few pieces? Price them by the item instead of by the load. An $88 minimum job fee applies. Final price is confirmed before we start.</p>
+          <div class="card" id="removal-items"></div>
         </div>
 
         <div id="svc-assembly" class="hidden">
@@ -169,6 +180,10 @@
           <input id="f-zip" inputmode="numeric" autocomplete="postal-code" />
           <label for="f-notes">Anything we should know? (items, stairs, gate codes)</label>
           <textarea id="f-notes"></textarea>
+          <label class="check" for="f-heavy">
+            <input type="checkbox" id="f-heavy" />
+            <span>This job includes extremely heavy items <span class="muted">(piano, safe, hot tub, solid stone or concrete pieces, and similar) — a $75 heavy load fee applies.</span></span>
+          </label>
         </div>
 
         <h2>Pick a pickup window</h2>
@@ -265,6 +280,61 @@
         { id: "wardrobe", name: "Wardrobe", price: 120 },
         { id: "tv-mount", name: "TV wall mounting", price: 150 },
       ];
+      // Itemized single-item junk removal — the same per-item rate card
+      // used across Haul4MeNow / DumpDesk quoting.
+      const REMOVAL_GROUPS = [
+        { name: "Sofas & seating", items: [
+          { id: "ri-sofa3", name: "Sofa (3-seat)", price: 101 },
+          { id: "ri-loveseat", name: "Loveseat", price: 81 },
+          { id: "ri-sectional", name: "Sectional sofa", price: 155 },
+          { id: "ri-reclining", name: "Reclining sofa", price: 135 },
+          { id: "ri-sleeper", name: "Sleeper sofa", price: 148 },
+          { id: "ri-armchair", name: "Armchair", price: 47 },
+          { id: "ri-futon", name: "Futon", price: 81 },
+          { id: "ri-office-chair", name: "Office chair", price: 34 },
+          { id: "ri-dining-chair", name: "Dining chair", price: 20 },
+        ]},
+        { name: "Beds & bedroom", items: [
+          { id: "ri-mattress-q", name: "Mattress — Twin to Queen", price: 47 },
+          { id: "ri-mattress-k", name: "Mattress — King / Cal King", price: 58 },
+          { id: "ri-box-q", name: "Box spring — Twin to Queen", price: 27 },
+          { id: "ri-box-k", name: "Box spring — King / Cal King", price: 34 },
+          { id: "ri-headboard", name: "Headboard", price: 34 },
+          { id: "ri-bunk", name: "Bunk bed", price: 88 },
+          { id: "ri-daybed", name: "Daybed", price: 81 },
+          { id: "ri-trundle", name: "Trundle bed", price: 88 },
+          { id: "ri-crib", name: "Crib", price: 47 },
+          { id: "ri-dresser", name: "Dresser", price: 68 },
+          { id: "ri-nightstand", name: "Nightstand", price: 34 },
+        ]},
+        { name: "Tables, desks & storage", items: [
+          { id: "ri-dining-table", name: "Dining table", price: 61 },
+          { id: "ri-coffee-table", name: "Coffee table", price: 34 },
+          { id: "ri-end-table", name: "End table", price: 20 },
+          { id: "ri-desk", name: "Desk", price: 54 },
+          { id: "ri-bookcase", name: "Bookcase", price: 47 },
+          { id: "ri-tv-stand", name: "TV stand", price: 47 },
+          { id: "ri-ent-center", name: "Entertainment center", price: 68 },
+          { id: "ri-china", name: "China cabinet / hutch", price: 81 },
+          { id: "ri-lamp", name: "Lamp", price: 20 },
+        ]},
+        { name: "Appliances & bulky items", items: [
+          { id: "ri-fridge", name: "Refrigerator", price: 95 },
+          { id: "ri-mini-fridge", name: "Mini fridge", price: 47 },
+          { id: "ri-treadmill", name: "Treadmill", price: 100 },
+          { id: "ri-elliptical", name: "Elliptical", price: 86 },
+          { id: "ri-ex-bike", name: "Exercise bike", price: 61 },
+          { id: "ri-rower", name: "Rowing machine", price: 61 },
+          { id: "ri-weight-bench", name: "Weight bench", price: 34 },
+          { id: "ri-patio", name: "Patio furniture set", price: 81 },
+          { id: "ri-pool-table", name: "Pool table", price: 155 },
+          { id: "ri-safe", name: "Safe", price: 115 },
+          { id: "ri-hot-tub", name: "Hot tub / spa", price: 225 },
+        ]},
+      ];
+      const REMOVAL_ITEMS = REMOVAL_GROUPS.flatMap((g) => g.items);
+      const HEAVY_FEE = 75;
+      const MIN_JOB_FEE = 88;
       const MATTRESS = [
         { id: "m-twin", name: "Twin", price: 40 },
         { id: "m-full", name: "Full", price: 50 },
@@ -276,6 +346,7 @@
       const state = {
         svc: "removal",
         load: null,
+        heavy: false,
         qty: {}, // item id -> qty
         day: null, // YYYY-MM-DD
         slot: null, // slot id
@@ -325,12 +396,20 @@
         for (const item of ASSEMBLY) aWrap.appendChild(itemRow(item, "per piece"));
         const mWrap = $("mattress-items");
         for (const item of MATTRESS) mWrap.appendChild(itemRow(item, "per mattress"));
+        const rWrap = $("removal-items");
+        for (const group of REMOVAL_GROUPS) {
+          const h = document.createElement("div");
+          h.className = "group-title";
+          h.textContent = group.name;
+          rWrap.appendChild(h);
+          for (const item of group.items) rWrap.appendChild(itemRow(item, "per item"));
+        }
       }
 
       function chosenItems() {
         const list = [];
         let total = 0;
-        const catalogue = state.svc === "assembly" ? ASSEMBLY : MATTRESS;
+        const catalogue = state.svc === "assembly" ? ASSEMBLY : state.svc === "items" ? REMOVAL_ITEMS : MATTRESS;
         for (const item of catalogue) {
           const q = state.qty[item.id] || 0;
           if (q > 0) { list.push(q + " × " + item.name + " (" + money(item.price) + ")"); total += q * item.price; }
@@ -342,12 +421,22 @@
         if (state.svc === "removal") {
           const load = LOADS.find((l) => l.id === state.load);
           if (!load) return null;
-          return { label: money(load.low) + "–" + money(load.high), low: load.low, high: load.high, total: null, summary: "Junk removal — " + load.name };
+          const fee = state.heavy ? HEAVY_FEE : 0;
+          return {
+            label: money(load.low + fee) + "–" + money(load.high + fee),
+            low: load.low + fee, high: load.high + fee, total: null,
+            summary: "Junk removal — " + load.name + (fee ? " + heavy load fee (" + money(fee) + ")" : ""),
+          };
         }
-        const { list, total } = chosenItems();
+        const { list, total: raw } = chosenItems();
         if (!list.length) return null;
-        const label = state.svc === "assembly" ? "Assembly" : "Mattress set-up";
-        return { label: money(total), low: null, high: null, total, summary: label + ": " + list.join(", ") };
+        let total = raw;
+        const parts = [];
+        if (state.svc === "items" && total < MIN_JOB_FEE) { total = MIN_JOB_FEE; parts.push("minimum job fee applied"); }
+        if (state.heavy) { total += HEAVY_FEE; parts.push("heavy load fee (" + money(HEAVY_FEE) + ")"); }
+        const label = state.svc === "assembly" ? "Assembly" : state.svc === "items" ? "Single-item removal" : "Mattress set-up";
+        const summary = label + ": " + list.join(", ") + (parts.length ? " — " + parts.join(", ") : "");
+        return { label: money(total), low: null, high: null, total, summary };
       }
 
       function refreshEstimate() {
@@ -449,7 +538,7 @@
             city: $("f-city").value.trim(),
             state: "CA",
             zip: $("f-zip").value.trim(),
-            service: state.svc === "removal" ? "junk-removal" : state.svc === "assembly" ? "assembly" : "mattress-install",
+            service: state.svc === "removal" || state.svc === "items" ? "junk-removal" : state.svc === "assembly" ? "assembly" : "mattress-install",
             description,
             windowDate: state.day,
             windowSlot: state.slot,
@@ -538,11 +627,16 @@
           for (const el of document.querySelectorAll(".svc button")) el.classList.remove("active");
           b.classList.add("active");
           $("svc-removal").classList.toggle("hidden", state.svc !== "removal");
+          $("svc-items").classList.toggle("hidden", state.svc !== "items");
           $("svc-assembly").classList.toggle("hidden", state.svc !== "assembly");
           $("svc-mattress").classList.toggle("hidden", state.svc !== "mattress");
           refreshEstimate();
         });
       }
+      $("f-heavy").addEventListener("change", () => {
+        state.heavy = $("f-heavy").checked;
+        refreshEstimate();
+      });
       $("submit-btn").addEventListener("click", submit);
       $("track-btn").addEventListener("click", () => track(false));
       $("done-track").addEventListener("click", () => {
