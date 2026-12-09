@@ -112,19 +112,53 @@ if (!seeded) {
   // Dec 11, 2026 — whole date closed (birthday, no new jobs).
   ins.run("2026-12-11", null, "Closed — no new jobs", now);
   // Dec 9, 2026 — jobs already on the Work calendar.
-  ins.run("2026-12-09", "8-10", "Closed — job already on the calendar", now);
-  ins.run("2026-12-09", "12-2", "Closed — job already on the calendar", now);
+  ins.run("2026-12-09", "8-12", "Closed — job already on the calendar", now);
+  ins.run("2026-12-09", "12-4", "Closed — job already on the calendar", now);
   // Dec 10, 2026 — job already on the Work calendar.
-  ins.run("2026-12-10", "8-10", "Closed — job already on the calendar", now);
+  ins.run("2026-12-10", "8-12", "Closed — job already on the calendar", now);
   db.prepare("INSERT INTO meta (key, value) VALUES ('seeded_v1', '1')").run();
+}
+
+// ---------------------------------------------------------------- slot migration (Dec 9, 2026)
+// Pickup windows changed from three 2-hour slots (8-10, 12-2, 4-6) to three
+// 4-hour slots (8-12, 12-4, 4-8). Remap stored slot keys in window_blocks and
+// quotes on existing databases. Whole-day blocks (slot NULL) are untouched.
+// Idempotent: after the first run no old keys remain, so re-runs are no-ops.
+{
+  const SLOT_REMAP = [
+    ["8-10", "8-12"],
+    ["12-2", "12-4"],
+    ["4-6", "4-8"],
+  ];
+  const migrated = db
+    .prepare("SELECT value FROM meta WHERE key = 'slots_v2'")
+    .get();
+  if (!migrated) {
+    for (const [oldKey, newKey] of SLOT_REMAP) {
+      db.prepare("UPDATE window_blocks SET slot = ? WHERE slot = ?").run(newKey, oldKey);
+      db.prepare("UPDATE quotes SET window_slot = ? WHERE window_slot = ?").run(newKey, oldKey);
+    }
+    db.prepare("INSERT INTO meta (key, value) VALUES ('slots_v2', '1')").run();
+  }
+  // Owner direction (2026-12-09): the Dec 9, 2026 evening window stays closed
+  // — his Costa Mesa and Los Angeles jobs that evening overlap it. Add the
+  // block if it isn't already there (checked every start; never duplicated).
+  const eveningBlock = db
+    .prepare("SELECT id FROM window_blocks WHERE date = '2026-12-09' AND slot = '4-8'")
+    .get();
+  if (!eveningBlock) {
+    db.prepare(
+      "INSERT INTO window_blocks (date, slot, reason, created_at) VALUES ('2026-12-09', '4-8', 'Closed — job already on the calendar', ?)"
+    ).run(Date.now());
+  }
 }
 
 // ---------------------------------------------------------------- helpers
 
 const SLOTS = [
-  { slot: "8-10", label: "8–10 AM" },
-  { slot: "12-2", label: "12–2 PM" },
-  { slot: "4-6", label: "4–6 PM" },
+  { slot: "8-12", label: "8 AM–12 PM" },
+  { slot: "12-4", label: "12–4 PM" },
+  { slot: "4-8", label: "4–8 PM" },
 ];
 const QUOTE_STATUSES = ["new", "contacted", "scheduled", "completed", "archived"];
 const PAYMENT_STATUSES = ["unpaid", "link_sent", "paid", "refunded", "waived"];

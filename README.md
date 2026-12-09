@@ -26,11 +26,13 @@ This folder is the complete, deployable version of the Haul4MeNow website
 `getWindows`, `listQuotes`, `updateQuote`, `updateBlock`,
 `getPaymentLinks`, `setPaymentLink`, `deletePaymentLink` (lowercase
 spellings from the backend contract work too). Pickup windows are
-8–10 AM, 12–2 PM, 4–6 PM America/Los_Angeles, one booking each,
-rolling 31 days. On first start the server seeds the four known
-closures: **Dec 11, 2026 all day; Dec 9, 2026 8–10 AM and 12–2 PM;
-Dec 10, 2026 8–10 AM** — seeded once only, so reopening a date in the
-queue is never undone by a restart.
+8 AM–12 PM, 12–4 PM, 4–8 PM America/Los_Angeles, one booking each,
+rolling 31 days. On first start the server seeds the known
+closures: **Dec 11, 2026 all day; Dec 9, 2026 8 AM–12 PM, 12–4 PM and
+4–8 PM; Dec 10, 2026 8 AM–12 PM** — seeded once only, so reopening a
+date in the queue is never undone by a restart. (Before Dec 9, 2026
+the windows were 8–10 AM, 12–2 PM, 4–6 PM; the server remaps stored
+slot keys on existing databases automatically at startup.)
 
 ## Owner login gate
 
@@ -72,8 +74,8 @@ this `render-app` folder into a repo Render can see:
 5. **Test on the onrender.com address before touching DNS:**
    - The homepage and all pages load.
    - On **Order online** / **Request a quote**, the pickup-window
-     calendar loads, Dec 11 shows closed, and Dec 9 shows only the
-     4–6 PM window open.
+     calendar loads, Dec 11 shows closed, and Dec 9 shows all three
+     windows (8 AM–12 PM, 12–4 PM, 4–8 PM) closed.
    - Submit one clearly-marked TEST request, then open the footer
      **Owner: quote queue** link, log in with the password from step 3,
      and confirm the test request is sitting in the queue. (Delete it
