@@ -1,0 +1,1 @@
+{"description":"Haul4MeNow website — static frontend + standalone quote-queue backend for Render","engines":{"node":">=22.5.0"},"name":"haul4menow-website","private":true,"scripts":{"start":"node server.js"},"type":"commonjs","version":"1.0.0"}
