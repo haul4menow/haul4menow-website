@@ -23,9 +23,10 @@ This folder is the complete, deployable version of the Haul4MeNow website
 
 `POST /actions` with `{ "action": ..., "args": {...} }`, returning
 `{ "data": ... }` or `{ "error": ... }`. Actions: `submitQuote`,
-`getWindows`, `listQuotes`, `updateQuote`, `updateBlock`,
-`getPaymentLinks`, `setPaymentLink`, `deletePaymentLink` (lowercase
-spellings from the backend contract work too). Pickup windows are
+`submitPartnerInquiry` (the For Partners page intake — saves into the
+same queue, tagged PARTNER), `getWindows`, `listQuotes`, `updateQuote`,
+`updateBlock`, `getPaymentLinks`, `setPaymentLink`, `deletePaymentLink`
+(lowercase spellings from the backend contract work too). Pickup windows are
 8 AM–12 PM, 12–4 PM, 4–8 PM America/Los_Angeles, one booking each,
 rolling 31 days. On first start the server seeds the known
 closures: **Dec 11, 2026 all day; Dec 9, 2026 8 AM–12 PM, 12–4 PM and
@@ -33,6 +34,31 @@ closures: **Dec 11, 2026 all day; Dec 9, 2026 8 AM–12 PM, 12–4 PM and
 date in the queue is never undone by a restart. (Before Dec 9, 2026
 the windows were 8–10 AM, 12–2 PM, 4–6 PM; the server remaps stored
 slot keys on existing databases automatically at startup.)
+
+## Dispatch sync endpoint (queue → Haul4MeNow Dispatch app)
+
+`GET /sync/quotes` returns the entire quote queue as JSON
+(`{ "quotes": [ ... ] }`, oldest first, same field names as the
+owner-queue `listQuotes` output). It exists so the Haul4MeNow Dispatch
+app can import booked/scheduled website jobs — customer, phone, email,
+service, address, preferred date and window, estimate, and queue
+status — without anyone re-typing them. The endpoint is **read-only**:
+it cannot create, change, or delete anything.
+
+It is protected by its own secret, separate from the owner password:
+
+- The request must send the header `x-sync-token` with a value exactly
+  equal to the `SYNC_TOKEN` environment variable.
+- If `SYNC_TOKEN` is not set, or the header is missing or wrong, the
+  endpoint answers **401** and returns nothing.
+
+**Deploy step:** in Render, open the `haul4menow-website` service →
+**Environment** tab → add `SYNC_TOKEN` with a value **you choose
+yourself** (a long random string — treat it like a password, don't
+reuse the owner password) → Save; Render restarts the service with it
+in place. That same value then has to be given to the Dispatch sync
+through the secure credential flow so it can authenticate — never put
+it in code, in the repo, or in chat.
 
 ## Owner login gate
 
@@ -107,6 +133,7 @@ Blueprint; the Blueprint is fewer clicks.
 |---|---|---|
 | `DATABASE_PATH` | `/var/data/haul4menow.db` | Set by render.yaml. Locally, `DATA_DIR` or `./data/` is used instead. |
 | `OWNER_PASSWORD` | *(you choose)* | Queue login gate. Set at deploy; change anytime in Render's Environment tab. |
+| `SYNC_TOKEN` | *(you choose)* | Secret for the read-only `GET /sync/quotes` dispatch-sync endpoint (sent as the `x-sync-token` header). Endpoint stays closed (401) until this is set. See "Dispatch sync endpoint" above. |
 | `STRIPE_ACCOUNT_NAME` | `Haul4MeNow` | Display name shown in the queue's Stripe section. |
 | `STRIPE_LIVEMODE` | `false` | The Stripe account is in TEST mode. Flip to `true` only after switching Stripe to live in Stripe itself AND pasting the live payment links into the queue — the site only stores owner-pasted Payment Links, no Stripe secret keys are used or needed. |
 | `TZ` | `America/Los_Angeles` | Keeps window dates on Pacific time. |

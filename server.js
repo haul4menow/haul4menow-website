@@ -17,10 +17,16 @@
 // setPaymentLink, deletePaymentLink) require the OWNER_PASSWORD env var
 // when it is set — HTTP Basic auth (any username, password = the env
 // value), an `x-owner-password` header, or args.ownerPassword. The
-// public actions (submitQuote, getWindows, getPaymentLinks) stay open:
-// the customer order form itself reads getPaymentLinks. If
-// OWNER_PASSWORD is not set the owner actions are left open and a
-// warning is logged — always set it in production (see README).
+// public actions (submitQuote, submitPartnerInquiry, getWindows,
+// getPaymentLinks) stay open: the customer order form itself reads
+// getPaymentLinks. If OWNER_PASSWORD is not set the owner actions are
+// left open and a warning is logged — always set it in production
+// (see README).
+//
+// Dispatch sync: GET /sync/quotes returns the whole queue as JSON for
+// the Haul4MeNow Dispatch app's import. It is read-only and requires
+// the SYNC_TOKEN env var, sent as the `x-sync-token` header. If
+// SYNC_TOKEN is not set the endpoint always answers 401 (see README).
 
 "use strict";
 
@@ -45,6 +51,7 @@ const DB_PATH = resolveDbPath();
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
 const OWNER_PASSWORD = process.env.OWNER_PASSWORD || "";
+const SYNC_TOKEN = process.env.SYNC_TOKEN || "";
 const STRIPE_ACCOUNT_NAME = process.env.STRIPE_ACCOUNT_NAME || "Haul4MeNow";
 const STRIPE_LIVEMODE = String(process.env.STRIPE_LIVEMODE || "false") === "true";
 
@@ -319,6 +326,63 @@ const actions = {
     };
   },
 
+  // 1b. Partner intake from the For Partners page; saved into the same
+  // queue, tagged PARTNER (mirrors the Muse artifact's action).
+  submitpartnerinquiry(args) {
+    const companyName = String(args.companyName ?? "").trim();
+    const contactName = String(args.contactName ?? "").trim();
+    const contactEmail = String(args.contactEmail ?? "").trim();
+    if (!companyName) throw fail(400, "Please add your company name.");
+    if (!contactName) throw fail(400, "Please add a contact name.");
+    if (contactEmail.length < 3) throw fail(400, "Please add a contact email.");
+    const programLabels = {
+      "protection-plan": "Protection plan",
+      retailer: "Retailer",
+      returns: "Returns",
+      "white-glove-delivery": "White-glove delivery",
+    };
+    const serviceLabels = {
+      assembly: "Assembly",
+      "haul-away-disposal": "Haul-away & disposal",
+      "return-pickup": "Return pickup",
+      "white-glove-delivery": "White-glove delivery",
+    };
+    const services = Array.isArray(args.servicesNeeded) ? args.servicesNeeded : [];
+    const monthlyVolume = String(args.monthlyVolume ?? "").trim();
+    const coverageZips = String(args.coverageZips ?? "").trim();
+    const notes = String(args.notes ?? "").trim();
+    const description = [
+      "PARTNER INQUIRY",
+      `Company: ${companyName}`,
+      `Program type: ${programLabels[args.programType] || String(args.programType ?? "")}`,
+      `Services needed: ${services.map((s) => serviceLabels[s] || String(s)).join(", ")}`,
+      monthlyVolume ? `Estimated monthly LA volume: ${monthlyVolume}` : null,
+      coverageZips ? `Coverage ZIPs wanted: ${coverageZips}` : null,
+      notes ? `Notes: ${notes}` : null,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const info = db
+      .prepare(
+        `INSERT INTO quotes (kind, name, phone, email, street, city, state, zip,
+           service, customer_type, description, window_date, window_slot,
+           load_size, material, estimate_low, estimate_high, estimate_total,
+           payment_amount, payment_link_url, created_at)
+         VALUES ('quote', ?, ?, ?, '', '', '', '', ?, 'PARTNER', ?, NULL, NULL,
+           NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?)`
+      )
+      .run(
+        contactName,
+        String(args.contactPhone ?? ""),
+        contactEmail,
+        `partner-${String(args.programType ?? "")}`,
+        description,
+        Date.now()
+      );
+    const id = Number(info.lastInsertRowid);
+    return { id, reference: referenceFor(id) };
+  },
+
   // 2. Rolling 31-day pickup-window calendar.
   getwindows() {
     const start = todayInLA();
@@ -518,6 +582,19 @@ const server = http.createServer((req, res) => {
 
   if (url.pathname === "/healthz") {
     return sendJson(res, 200, { ok: true });
+  }
+
+  // Read-only queue sync for the Haul4MeNow Dispatch app import.
+  // Requires the SYNC_TOKEN env var, sent as the `x-sync-token` header;
+  // when SYNC_TOKEN is unset the endpoint is closed (always 401).
+  if (url.pathname === "/sync/quotes") {
+    if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" });
+    const token = req.headers["x-sync-token"];
+    if (!SYNC_TOKEN || !token || token !== SYNC_TOKEN) {
+      return sendJson(res, 401, { error: "Sync token required." });
+    }
+    const rows = db.prepare("SELECT * FROM quotes ORDER BY id ASC").all();
+    return sendJson(res, 200, { quotes: rows.map(rowToQuote) });
   }
 
   if (url.pathname === "/actions" || url.pathname.endsWith("/actions")) {

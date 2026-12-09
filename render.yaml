@@ -26,6 +26,11 @@ services:
       - key: OWNER_PASSWORD
         sync: false # Render prompts for this at deploy time. It is the
         # password for the owner quote queue — pick one and keep it.
+      - key: SYNC_TOKEN
+        sync: false # Secret for the read-only GET /sync/quotes endpoint
+        # (Dispatch app queue import). On the already-live service, add
+        # it under the service's Environment tab instead; the endpoint
+        # stays closed (401) until it is set.
       - key: STRIPE_ACCOUNT_NAME
         value: Haul4MeNow
       - key: STRIPE_LIVEMODE
