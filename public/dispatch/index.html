@@ -38,7 +38,7 @@
         position: sticky; top: 0; z-index: 10;
         background: #000;
         border-bottom: 2px solid var(--gold);
-        padding: 10px 14px;
+        padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
         display: flex; align-items: center; gap: 10px;
       }
       header img { height: 34px; width: auto; }

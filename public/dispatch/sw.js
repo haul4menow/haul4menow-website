@@ -2,7 +2,7 @@
 // Caches the app shell so the installed app opens fast and standalone;
 // everything else (API, photos) always goes to the network so job data
 // is never stale.
-const CACHE = "h4m-dispatch-v1";
+const CACHE = "h4m-dispatch-v2";
 const SHELL = [
   "/dispatch",
   "/dispatch/manifest.webmanifest",

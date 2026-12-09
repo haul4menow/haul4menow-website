@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Book a Job · Haul4MeNow — Assembly &amp; Removal</title>
+    <meta name="theme-color" content="#000000" />
+    <link rel="manifest" href="/order/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/order/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Haul4MeNow" />
+    <link rel="icon" href="/order/icons/icon-192.png" />
+    <style>
+      :root {
+        --gold: #d4a017;
+        --gold-bright: #f0bc2c;
+        --black: #000000;
+        --panel: #141414;
+        --panel-2: #1e1e1e;
+        --line: #333333;
+        --text: #ffffff;
+        --muted: #bdbdbd;
+        --danger: #e5484d;
+        --ok: #46a758;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--black);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        -webkit-tap-highlight-color: transparent;
+      }
+      header {
+        position: sticky; top: 0; z-index: 10;
+        background: #000;
+        border-bottom: 2px solid var(--gold);
+        padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
+        display: flex; align-items: center; gap: 10px;
+      }
+      header img { height: 34px; width: auto; }
+      header .title { font-weight: 800; letter-spacing: 0.04em; font-size: 17px; }
+      header .title span { color: var(--gold); }
+      main { padding: 14px; max-width: 760px; margin: 0 auto; padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); }
+      h2 { font-size: 19px; margin: 18px 0 8px; }
+      h2:first-child { margin-top: 2px; }
+      p.lede { color: var(--muted); margin: 0 0 6px; font-size: 15px; }
+      button {
+        font: inherit; cursor: pointer; border-radius: 10px;
+        border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+        padding: 10px 14px; min-height: 44px;
+      }
+      button.gold { background: var(--gold); border-color: var(--gold); color: #000; font-weight: 700; }
+      button.gold:active { background: var(--gold-bright); }
+      button:disabled { opacity: 0.45; cursor: default; }
+      .tabs { display: flex; gap: 8px; margin-bottom: 6px; }
+      .tabs button { flex: 1; font-weight: 700; }
+      .tabs button.active { background: var(--gold); border-color: var(--gold); color: #000; }
+      .svc { display: flex; gap: 8px; margin: 10px 0 4px; }
+      .svc button { flex: 1; font-weight: 700; font-size: 14px; padding: 10px 6px; }
+      .svc button.active { background: var(--gold); border-color: var(--gold); color: #000; }
+      .card {
+        background: var(--panel); border: 1px solid var(--line);
+        border-radius: 14px; padding: 14px; margin-bottom: 12px;
+      }
+      .item { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+      .item:last-child { border-bottom: none; }
+      .item .info { flex: 1; }
+      .item .info .name { font-weight: 600; }
+      .item .info .price { color: var(--gold); font-size: 14px; }
+      .stepper { display: flex; align-items: center; gap: 8px; }
+      .stepper button { width: 40px; height: 40px; min-height: 40px; padding: 0; font-size: 20px; font-weight: 700; }
+      .stepper .qty { min-width: 22px; text-align: center; font-weight: 700; font-size: 16px; }
+      .load { display: block; width: 100%; text-align: left; margin-bottom: 10px; padding: 14px; }
+      .load.active { border-color: var(--gold); background: #241b02; }
+      .load .name { font-weight: 700; font-size: 16px; }
+      .load .price { color: var(--gold); }
+      .load .desc { color: var(--muted); font-size: 13px; margin-top: 2px; }
+      label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 4px; }
+      input, select, textarea {
+        width: 100%; font: inherit; color: var(--text);
+        background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+        padding: 12px; min-height: 44px;
+      }
+      textarea { min-height: 74px; resize: vertical; }
+      .days { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 10px; -webkit-overflow-scrolling: touch; }
+      .day { flex: 0 0 auto; text-align: center; padding: 8px 10px; min-height: 52px; }
+      .day .dow { font-size: 12px; color: var(--muted); text-transform: uppercase; }
+      .day .dom { font-size: 17px; font-weight: 700; }
+      .day.active { background: var(--gold); border-color: var(--gold); color: #000; }
+      .day.active .dow { color: #000; }
+      .day.closed { opacity: 0.4; }
+      .slots { display: flex; gap: 8px; }
+      .slots button { flex: 1; font-weight: 700; }
+      .slots button.active { background: var(--gold); border-color: var(--gold); color: #000; }
+      .err { background: #3a1113; border: 1px solid var(--danger); color: #ffb3b5; padding: 10px 12px; border-radius: 10px; margin-bottom: 12px; display: none; }
+      .estimate-bar {
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+        background: #0d0d0d; border-top: 2px solid var(--gold);
+        padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+        display: flex; align-items: center; gap: 12px;
+      }
+      .estimate-bar .amt { flex: 1; }
+      .estimate-bar .amt .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+      .estimate-bar .amt .val { font-size: 20px; font-weight: 800; color: var(--gold); }
+      .hidden { display: none !important; }
+      .ref { font-size: 30px; font-weight: 800; color: var(--gold); letter-spacing: 0.05em; text-align: center; margin: 8px 0; }
+      .center { text-align: center; }
+      .muted { color: var(--muted); }
+      .steps { display: flex; gap: 6px; margin: 14px 0; }
+      .steps .st { flex: 1; text-align: center; font-size: 12px; color: var(--muted); }
+      .steps .st .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--panel-2); border: 2px solid var(--line); margin: 0 auto 4px; }
+      .steps .st.done { color: var(--text); }
+      .steps .st.done .dot { background: var(--gold); border-color: var(--gold); }
+      footer { color: var(--muted); font-size: 13px; text-align: center; padding: 8px 14px 20px; }
+      footer a { color: var(--gold); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <img src="/assets/logo-icon-ghjgpe0q.png" alt="" />
+      <div class="title">HAUL<span>4</span>MENOW</div>
+    </header>
+    <main>
+      <div class="tabs">
+        <button id="tab-book" class="active">Book a job</button>
+        <button id="tab-track">Track my order</button>
+      </div>
+
+      <!-- ============ BOOK ============ -->
+      <section id="view-book">
+        <h2>What do you need?</h2>
+        <div class="svc">
+          <button data-svc="removal" class="active">Junk removal</button>
+          <button data-svc="assembly">Assembly</button>
+          <button data-svc="mattress">Mattress set-up</button>
+        </div>
+
+        <div id="svc-removal">
+          <p class="lede">Priced by how much of the truck your items fill. Final price is confirmed before we start — no surprises.</p>
+          <div class="card" id="loads"></div>
+        </div>
+
+        <div id="svc-assembly" class="hidden">
+          <p class="lede">Flat per-piece assembly pricing. Add the pieces you need built.</p>
+          <div class="card" id="assembly-items"></div>
+        </div>
+
+        <div id="svc-mattress" class="hidden">
+          <p class="lede">We unbox your new mattress, set it on the frame, and haul the packaging away.</p>
+          <div class="card" id="mattress-items"></div>
+        </div>
+
+        <h2>Your details</h2>
+        <div class="card">
+          <label for="f-name">Your name *</label>
+          <input id="f-name" autocomplete="name" />
+          <label for="f-phone">Phone *</label>
+          <input id="f-phone" type="tel" autocomplete="tel" />
+          <label for="f-email">Email (optional)</label>
+          <input id="f-email" type="email" autocomplete="email" />
+          <label for="f-street">Pickup street address</label>
+          <input id="f-street" autocomplete="street-address" />
+          <label for="f-city">City</label>
+          <input id="f-city" autocomplete="address-level2" />
+          <label for="f-zip">ZIP</label>
+          <input id="f-zip" inputmode="numeric" autocomplete="postal-code" />
+          <label for="f-notes">Anything we should know? (items, stairs, gate codes)</label>
+          <textarea id="f-notes"></textarea>
+        </div>
+
+        <h2>Pick a pickup window</h2>
+        <div class="card">
+          <div class="days" id="days"></div>
+          <div class="slots" id="slots"></div>
+          <p class="muted" id="slot-note" style="font-size:13px;margin:10px 0 0"></p>
+        </div>
+
+        <div class="err" id="book-err"></div>
+      </section>
+
+      <!-- ============ CONFIRMATION ============ -->
+      <section id="view-done" class="hidden">
+        <div class="card center">
+          <h2 style="margin-top:0">You're booked in!</h2>
+          <p class="muted">Your order reference is</p>
+          <div class="ref" id="done-ref">H4M-0000</div>
+          <p class="muted" id="done-detail"></p>
+          <p>Save your reference — you can check your order any time under <strong>Track my order</strong> with the phone number you used.</p>
+          <a id="done-pay" class="hidden" href="#" target="_blank" rel="noopener"><button class="gold" style="width:100%">Pay online</button></a>
+          <div style="height:10px"></div>
+          <button id="done-track" style="width:100%">Track this order</button>
+        </div>
+      </section>
+
+      <!-- ============ TRACK ============ -->
+      <section id="view-track" class="hidden">
+        <h2>Track my order</h2>
+        <div class="card">
+          <label for="t-ref">Order reference</label>
+          <input id="t-ref" placeholder="H4M-0001" />
+          <label for="t-phone">Phone number used for the order</label>
+          <input id="t-phone" type="tel" autocomplete="tel" />
+          <div style="height:12px"></div>
+          <button class="gold" id="track-btn" style="width:100%">Check my order</button>
+        </div>
+        <div class="err" id="track-err"></div>
+        <div class="card hidden" id="track-card">
+          <div class="ref" id="track-ref" style="font-size:22px;text-align:left"></div>
+          <div class="steps" id="track-steps"></div>
+          <p id="track-status" style="font-weight:700;margin:6px 0"></p>
+          <p class="muted" id="track-detail" style="margin:4px 0"></p>
+          <a id="track-pay" class="hidden" href="#" target="_blank" rel="noopener"><button class="gold" style="width:100%">Pay online</button></a>
+        </div>
+      </section>
+
+      <footer>
+        Junk removal, furniture assembly &amp; moving help in Los Angeles and the San Fernando Valley.<br />
+        <a href="https://haul4menow.com">haul4menow.com</a>
+      </footer>
+    </main>
+
+    <div class="estimate-bar" id="estimate-bar">
+      <div class="amt">
+        <div class="lbl">Estimate</div>
+        <div class="val" id="estimate-val">—</div>
+      </div>
+      <button class="gold" id="submit-btn">Book it</button>
+    </div>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+
+      async function callAction(action, args) {
+        const res = await fetch("/actions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action, args }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.error || "Something went wrong. Please try again.");
+        return body.data;
+      }
+
+      // ---------- catalogue ----------
+      const LOADS = [
+        { id: "quarter", name: "Quarter load", low: 175, high: 275, desc: "A few pieces of furniture or a small cleanout." },
+        { id: "half", name: "Half load", low: 325, high: 475, desc: "A room's worth of furniture or a medium cleanout." },
+        { id: "three-quarter", name: "Three-quarter load", low: 425, high: 625, desc: "Several rooms, or a large cleanout." },
+        { id: "full", name: "Full load", low: 550, high: 750, desc: "A whole-home or estate cleanout." },
+      ];
+      const ASSEMBLY = [
+        { id: "nightstand", name: "Nightstand", price: 35 },
+        { id: "office-chair", name: "Office chair", price: 35 },
+        { id: "bookshelf", name: "Bookshelf", price: 60 },
+        { id: "desk", name: "Desk", price: 70 },
+        { id: "dining-table", name: "Dining table", price: 80 },
+        { id: "bed-tf", name: "Bed frame — Twin / Full", price: 65 },
+        { id: "bed-q", name: "Bed frame — Queen", price: 75 },
+        { id: "bed-k", name: "Bed frame — King / Cal King", price: 85 },
+        { id: "dresser", name: "Dresser", price: 80 },
+        { id: "sofa", name: "Sofa", price: 80 },
+        { id: "wardrobe", name: "Wardrobe", price: 120 },
+        { id: "tv-mount", name: "TV wall mounting", price: 150 },
+      ];
+      const MATTRESS = [
+        { id: "m-twin", name: "Twin", price: 40 },
+        { id: "m-full", name: "Full", price: 50 },
+        { id: "m-queen", name: "Queen", price: 60 },
+        { id: "m-king", name: "King", price: 75 },
+        { id: "m-calking", name: "California King", price: 75 },
+      ];
+
+      const state = {
+        svc: "removal",
+        load: null,
+        qty: {}, // item id -> qty
+        day: null, // YYYY-MM-DD
+        slot: null, // slot id
+        windows: null,
+      };
+
+      function money(n) { return "$" + n.toLocaleString("en-US"); }
+
+      function itemRow(item, prefix) {
+        const row = document.createElement("div");
+        row.className = "item";
+        row.innerHTML =
+          '<div class="info"><div class="name"></div><div class="price"></div></div>' +
+          '<div class="stepper"><button aria-label="Remove one">−</button><div class="qty">0</div><button aria-label="Add one">+</button></div>';
+        row.querySelector(".name").textContent = item.name;
+        row.querySelector(".price").textContent = money(item.price) + (prefix ? " " + prefix : "");
+        const qtyEl = row.querySelector(".qty");
+        const [minus, plus] = row.querySelectorAll(".stepper button");
+        const set = (q) => {
+          state.qty[item.id] = Math.max(0, q);
+          qtyEl.textContent = state.qty[item.id];
+          refreshEstimate();
+        };
+        minus.addEventListener("click", () => set((state.qty[item.id] || 0) - 1));
+        plus.addEventListener("click", () => set((state.qty[item.id] || 0) + 1));
+        return row;
+      }
+
+      function buildCatalogue() {
+        const loads = $("loads");
+        for (const load of LOADS) {
+          const b = document.createElement("button");
+          b.className = "load";
+          b.innerHTML = '<div class="name"></div><div class="price"></div><div class="desc"></div>';
+          b.querySelector(".name").textContent = load.name;
+          b.querySelector(".price").textContent = money(load.low) + "–" + money(load.high);
+          b.querySelector(".desc").textContent = load.desc;
+          b.addEventListener("click", () => {
+            state.load = load.id;
+            for (const el of loads.querySelectorAll(".load")) el.classList.remove("active");
+            b.classList.add("active");
+            refreshEstimate();
+          });
+          loads.appendChild(b);
+        }
+        const aWrap = $("assembly-items");
+        for (const item of ASSEMBLY) aWrap.appendChild(itemRow(item, "per piece"));
+        const mWrap = $("mattress-items");
+        for (const item of MATTRESS) mWrap.appendChild(itemRow(item, "per mattress"));
+      }
+
+      function chosenItems() {
+        const list = [];
+        let total = 0;
+        const catalogue = state.svc === "assembly" ? ASSEMBLY : MATTRESS;
+        for (const item of catalogue) {
+          const q = state.qty[item.id] || 0;
+          if (q > 0) { list.push(q + " × " + item.name + " (" + money(item.price) + ")"); total += q * item.price; }
+        }
+        return { list, total };
+      }
+
+      function currentEstimate() {
+        if (state.svc === "removal") {
+          const load = LOADS.find((l) => l.id === state.load);
+          if (!load) return null;
+          return { label: money(load.low) + "–" + money(load.high), low: load.low, high: load.high, total: null, summary: "Junk removal — " + load.name };
+        }
+        const { list, total } = chosenItems();
+        if (!list.length) return null;
+        const label = state.svc === "assembly" ? "Assembly" : "Mattress set-up";
+        return { label: money(total), low: null, high: null, total, summary: label + ": " + list.join(", ") };
+      }
+
+      function refreshEstimate() {
+        const est = currentEstimate();
+        $("estimate-val").textContent = est ? est.label : "—";
+      }
+
+      // ---------- windows ----------
+      function fmtDay(ymd) {
+        const d = new Date(ymd + "T12:00:00");
+        return {
+          dow: d.toLocaleDateString("en-US", { weekday: "short" }),
+          dom: d.getDate(),
+          full: d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }),
+        };
+      }
+
+      async function loadWindows() {
+        try {
+          state.windows = await callAction("getwindows", {});
+          renderDays();
+        } catch (e) {
+          $("slot-note").textContent = "Pickup windows could not be loaded — you can still book and we will call to schedule.";
+        }
+      }
+
+      function renderDays() {
+        const wrap = $("days");
+        wrap.innerHTML = "";
+        for (const day of state.windows.days) {
+          const b = document.createElement("button");
+          b.className = "day" + (day.closed ? " closed" : "");
+          const f = fmtDay(day.date);
+          b.innerHTML = '<div class="dow"></div><div class="dom"></div>';
+          b.querySelector(".dow").textContent = f.dow;
+          b.querySelector(".dom").textContent = f.dom;
+          b.disabled = day.closed;
+          b.addEventListener("click", () => {
+            state.day = day.date;
+            state.slot = null;
+            for (const el of wrap.querySelectorAll(".day")) el.classList.remove("active");
+            b.classList.add("active");
+            renderSlots();
+          });
+          wrap.appendChild(b);
+        }
+      }
+
+      function renderSlots() {
+        const wrap = $("slots");
+        wrap.innerHTML = "";
+        const day = state.windows.days.find((d) => d.date === state.day);
+        if (!day) { $("slot-note").textContent = "Pick a day above."; return; }
+        for (const s of day.slots) {
+          const b = document.createElement("button");
+          b.textContent = s.label + (s.status === "open" ? "" : s.status === "booked" ? " · booked" : " · closed");
+          b.disabled = s.status !== "open";
+          if (state.slot === s.slot) b.classList.add("active");
+          b.addEventListener("click", () => {
+            state.slot = s.slot;
+            renderSlots();
+          });
+          wrap.appendChild(b);
+        }
+        const f = fmtDay(day.date);
+        $("slot-note").textContent = state.slot
+          ? f.full + ", " + (day.slots.find((s) => s.slot === state.slot) || {}).label
+          : "Pick a window for " + f.full + ".";
+      }
+
+      // ---------- submit ----------
+      function showErr(id, msg) {
+        const el = $(id);
+        el.textContent = msg;
+        el.style.display = msg ? "block" : "none";
+        if (msg) el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+
+      async function submit() {
+        showErr("book-err", "");
+        const est = currentEstimate();
+        if (!est) { showErr("book-err", state.svc === "removal" ? "Please choose a load size first." : "Please add at least one item first."); return; }
+        const name = $("f-name").value.trim();
+        const phone = $("f-phone").value.trim();
+        if (!name) { showErr("book-err", "Please add your name."); return; }
+        if (phone.length < 7) { showErr("book-err", "Please add a phone number we can reach you on."); return; }
+        if (!state.day || !state.slot) { showErr("book-err", "Please pick a pickup day and window."); return; }
+        const notes = $("f-notes").value.trim();
+        const description = [est.summary, notes].filter(Boolean).join(" — ");
+        const btn = $("submit-btn");
+        btn.disabled = true;
+        btn.textContent = "Booking…";
+        try {
+          const data = await callAction("submitquote", {
+            kind: "order",
+            name, phone,
+            email: $("f-email").value.trim(),
+            street: $("f-street").value.trim(),
+            city: $("f-city").value.trim(),
+            state: "CA",
+            zip: $("f-zip").value.trim(),
+            service: state.svc === "removal" ? "junk-removal" : state.svc === "assembly" ? "assembly" : "mattress-install",
+            description,
+            windowDate: state.day,
+            windowSlot: state.slot,
+            loadSize: state.svc === "removal" ? state.load : null,
+            estimateLow: est.low,
+            estimateHigh: est.high,
+            estimateTotal: est.total,
+          });
+          $("done-ref").textContent = data.reference;
+          const day = state.windows.days.find((d) => d.date === state.day);
+          const slotLabel = day ? (day.slots.find((s) => s.slot === state.slot) || {}).label : "";
+          $("done-detail").textContent = fmtDay(state.day).full + (slotLabel ? ", " + slotLabel : "") + " · " + est.label;
+          if (data.paymentLinkUrl) {
+            $("done-pay").href = data.paymentLinkUrl;
+            $("done-pay").classList.remove("hidden");
+          }
+          $("view-book").classList.add("hidden");
+          $("estimate-bar").classList.add("hidden");
+          $("view-done").classList.remove("hidden");
+          $("t-ref").value = data.reference;
+          $("t-phone").value = phone;
+          window.scrollTo({ top: 0 });
+        } catch (e) {
+          showErr("book-err", e.message);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Book it";
+        }
+      }
+
+      // ---------- tracking ----------
+      const STATUS_STEPS = [
+        { key: "new", label: "Received", text: "We have your order — we will confirm your window shortly." },
+        { key: "contacted", label: "Confirmed", text: "We have confirmed your order with you." },
+        { key: "scheduled", label: "Scheduled", text: "Your job is scheduled — see your window below." },
+        { key: "completed", label: "Completed", text: "Your job is complete. Thank you for choosing Haul4MeNow!" },
+        { key: "archived", label: "Closed", text: "This order is closed." },
+      ];
+
+      async function track(prefill) {
+        showErr("track-err", "");
+        const reference = $("t-ref").value.trim();
+        const phone = $("t-phone").value.trim();
+        if (!reference || phone.length < 7) { showErr("track-err", "Enter your order reference and the phone number you booked with."); return; }
+        try {
+          const o = await callAction("trackorder", { reference, phone });
+          $("track-card").classList.remove("hidden");
+          $("track-ref").textContent = o.reference;
+          const idx = STATUS_STEPS.findIndex((s) => s.key === o.status);
+          const step = STATUS_STEPS[idx] || STATUS_STEPS[0];
+          const order = ["new", "contacted", "scheduled", "completed"];
+          const cur = order.indexOf(o.status);
+          $("track-steps").innerHTML = "";
+          for (const s of STATUS_STEPS.slice(0, 4)) {
+            const div = document.createElement("div");
+            div.className = "st" + (cur >= order.indexOf(s.key) ? " done" : "");
+            div.innerHTML = '<div class="dot"></div>' + s.label;
+            $("track-steps").appendChild(div);
+          }
+          if (o.status === "archived") $("track-steps").innerHTML = "";
+          let detail = step.text;
+          if (o.windowDate && (o.status === "scheduled" || o.status === "new" || o.status === "contacted")) {
+            detail += " Window: " + fmtDay(o.windowDate).full + (o.windowLabel ? ", " + o.windowLabel : "") + ".";
+          }
+          const est = o.estimateTotal != null ? money(o.estimateTotal) : (o.estimateLow != null ? money(o.estimateLow) + "–" + money(o.estimateHigh) : null);
+          if (est) detail += " Estimate: " + est + ".";
+          if (o.paymentStatus === "paid") detail += " Paid — thank you.";
+          $("track-status").textContent = step.label;
+          $("track-detail").textContent = detail;
+          if (o.paymentLinkUrl && o.paymentStatus !== "paid") {
+            $("track-pay").href = o.paymentLinkUrl;
+            $("track-pay").classList.remove("hidden");
+          } else {
+            $("track-pay").classList.add("hidden");
+          }
+        } catch (e) {
+          $("track-card").classList.add("hidden");
+          showErr("track-err", e.message);
+        }
+      }
+
+      // ---------- wiring ----------
+      for (const b of document.querySelectorAll(".svc button")) {
+        b.addEventListener("click", () => {
+          state.svc = b.dataset.svc;
+          for (const el of document.querySelectorAll(".svc button")) el.classList.remove("active");
+          b.classList.add("active");
+          $("svc-removal").classList.toggle("hidden", state.svc !== "removal");
+          $("svc-assembly").classList.toggle("hidden", state.svc !== "assembly");
+          $("svc-mattress").classList.toggle("hidden", state.svc !== "mattress");
+          refreshEstimate();
+        });
+      }
+      $("submit-btn").addEventListener("click", submit);
+      $("track-btn").addEventListener("click", () => track(false));
+      $("done-track").addEventListener("click", () => {
+        switchView("track");
+        track(true);
+      });
+      function switchView(v) {
+        $("tab-book").classList.toggle("active", v === "book");
+        $("tab-track").classList.toggle("active", v === "track");
+        $("view-book").classList.toggle("hidden", v !== "book");
+        $("view-track").classList.toggle("hidden", v !== "track");
+        if (v !== "book") $("view-done").classList.add("hidden");
+        $("estimate-bar").classList.toggle("hidden", v !== "book");
+        window.scrollTo({ top: 0 });
+      }
+      $("tab-book").addEventListener("click", () => switchView("book"));
+      $("tab-track").addEventListener("click", () => switchView("track"));
+
+      buildCatalogue();
+      refreshEstimate();
+      loadWindows();
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/order/sw.js").catch(() => {});
+      }
+    </script>
+  </body>
+</html>

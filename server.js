@@ -470,6 +470,43 @@ const actions = {
     return { days, blocks, timezone: TIMEZONE };
   },
 
+  // 2b. Customer order tracking for the /order app: the customer proves
+  // it is their order with the reference from their confirmation plus the
+  // phone number on the order. Returns only what a customer needs — no
+  // owner notes, no other orders.
+  trackorder(args) {
+    const ref = String(args.reference ?? "").trim().toUpperCase();
+    const m = ref.match(/(\d+)\s*$/);
+    if (!m) throw fail(400, "Please enter your order reference, like H4M-0001.");
+    const id = Number(m[1]);
+    const row = db.prepare("SELECT * FROM quotes WHERE id = ?").get(id);
+    const digits = (s) => String(s ?? "").replace(/\D/g, "");
+    const given = digits(args.phone);
+    if (!row || !given || (digits(row.phone) !== given && !digits(row.phone).endsWith(given.slice(-7)) )) {
+      throw fail(404, "We could not find an order with that reference and phone number.");
+    }
+    const slot = SLOTS.find((s) => s.slot === row.window_slot);
+    return {
+      reference: referenceFor(row.id),
+      kind: row.kind,
+      status: row.status,
+      service: row.service,
+      description: row.description,
+      windowDate: row.window_date,
+      windowSlot: row.window_slot,
+      windowLabel: slot ? slot.label : null,
+      city: row.city,
+      zip: row.zip,
+      estimateLow: row.estimate_low,
+      estimateHigh: row.estimate_high,
+      estimateTotal: row.estimate_total,
+      paymentStatus: row.payment_status,
+      paymentAmount: row.payment_amount,
+      paymentLinkUrl: row.payment_link_url,
+      createdAt: new Date(row.created_at).toISOString(),
+    };
+  },
+
   // 3. Owner queue: all requests/orders, newest first, counts per status.
   listquotes(args) {
     const status = String(args.status ?? "all");
@@ -1056,6 +1093,21 @@ const server = http.createServer(async (req, res) => {
       }
     });
     return;
+  }
+
+  // Customer order app: /order is an installable PWA served from
+  // ./public/order (its own files under /order/ are served by the static
+  // handler below; only the bare path needs this explicit route).
+  if (
+    (url.pathname === "/order" || url.pathname === "/order/") &&
+    (req.method === "GET" || req.method === "HEAD")
+  ) {
+    const orderPage = path.join(PUBLIC_DIR, "order", "index.html");
+    if (fs.existsSync(orderPage)) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      if (req.method === "HEAD") return res.end();
+      return fs.createReadStream(orderPage).pipe(res);
+    }
   }
 
   // Static frontend, SPA fallback to index.html.
