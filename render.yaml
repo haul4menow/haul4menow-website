@@ -31,6 +31,11 @@ services:
         # (Dispatch app queue import). On the already-live service, add
         # it under the service's Environment tab instead; the endpoint
         # stays closed (401) until it is set.
+      - key: DISPATCH_PASSWORD
+        sync: false # Password for the hosted Dispatch app at /dispatch.
+        # On the already-live service, add it under the service's
+        # Environment tab instead; /dispatch shows a "not configured"
+        # notice and stays closed until it is set.
       - key: STRIPE_ACCOUNT_NAME
         value: Haul4MeNow
       - key: STRIPE_LIVEMODE

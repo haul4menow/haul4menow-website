@@ -60,6 +60,37 @@ in place. That same value then has to be given to the Dispatch sync
 through the secure credential flow so it can authenticate — never put
 it in code, in the repo, or in chat.
 
+## Dispatch app (hosted, installable)
+
+The Dispatch app lives inside this same service at
+**https://haul4menow.com/dispatch** — no separate hosting. It is an
+installable web app (PWA): an owner Dispatch board (Today / Upcoming /
+Completed, create-a-job form, one-tap driver assignment, driver
+roster) and a mobile Driver view (my jobs in run order, next-job card,
+Apple/Google Maps links, and the Start → Arrived → Loaded → Dump stop
+→ Completed flow; a job cannot be completed until at least one
+confirmation photo and a signature are recorded). Jobs are stored in
+the same SQLite database (`dispatch_jobs` / `dispatch_drivers`
+tables); photos and signatures are stored on the persistent disk next
+to the database file. Booked/scheduled website quotes can be imported
+from inside Dispatch (the "Website queue import" button) — importing
+the same quote twice never creates a duplicate, and imported jobs
+start unassigned, tagged "Website queue". The `/sync/quotes` endpoint
+above keeps working unchanged for the Muse-space Dispatch sync.
+
+**Password setup:** Dispatch has its own password, separate from the
+owner-queue password. In Render, open the `haul4menow-website`
+service → **Environment** tab → add `DISPATCH_PASSWORD` with a value
+**you choose yourself** → Save; Render restarts the service with it in
+place. Until it is set, `/dispatch` shows a "not configured" notice
+and stays closed. Never put the value in code, in the repo, or in
+chat.
+
+**Install on iPhone:** open **haul4menow.com/dispatch** in **Safari**,
+log in with the dispatch password, tap the **Share** button, then
+**Add to Home Screen** → **Add**. A "Dispatch" icon lands on the home
+screen and opens the app full-screen, like a regular app.
+
 ## Owner login gate
 
 The owner queue actions (`listQuotes`, `updateQuote`, `updateBlock`,
@@ -134,6 +165,7 @@ Blueprint; the Blueprint is fewer clicks.
 | `DATABASE_PATH` | `/var/data/haul4menow.db` | Set by render.yaml. Locally, `DATA_DIR` or `./data/` is used instead. |
 | `OWNER_PASSWORD` | *(you choose)* | Queue login gate. Set at deploy; change anytime in Render's Environment tab. |
 | `SYNC_TOKEN` | *(you choose)* | Secret for the read-only `GET /sync/quotes` dispatch-sync endpoint (sent as the `x-sync-token` header). Endpoint stays closed (401) until this is set. See "Dispatch sync endpoint" above. |
+| `DISPATCH_PASSWORD` | *(you choose)* | Login password for the hosted Dispatch app at `/dispatch`. Page shows a "not configured" notice and stays closed until this is set. See "Dispatch app (hosted, installable)" above. |
 | `STRIPE_ACCOUNT_NAME` | `Haul4MeNow` | Display name shown in the queue's Stripe section. |
 | `STRIPE_LIVEMODE` | `false` | The Stripe account is in TEST mode. Flip to `true` only after switching Stripe to live in Stripe itself AND pasting the live payment links into the queue — the site only stores owner-pasted Payment Links, no Stripe secret keys are used or needed. |
 | `TZ` | `America/Los_Angeles` | Keeps window dates on Pacific time. |

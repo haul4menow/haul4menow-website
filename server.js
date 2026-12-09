@@ -27,10 +27,19 @@
 // the Haul4MeNow Dispatch app's import. It is read-only and requires
 // the SYNC_TOKEN env var, sent as the `x-sync-token` header. If
 // SYNC_TOKEN is not set the endpoint always answers 401 (see README).
+//
+// Hosted Dispatch app: /dispatch is an installable PWA (owner board +
+// driver view) served from ./public/dispatch, gated by the
+// DISPATCH_PASSWORD env var (cookie session after login). If
+// DISPATCH_PASSWORD is not set, /dispatch shows a "not configured"
+// notice and its API stays closed. Jobs live in the dispatch_jobs
+// table in the same SQLite database; job photos are stored on the
+// persistent disk next to the database file.
 
 "use strict";
 
 const http = require("node:http");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
@@ -52,6 +61,9 @@ fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
 const OWNER_PASSWORD = process.env.OWNER_PASSWORD || "";
 const SYNC_TOKEN = process.env.SYNC_TOKEN || "";
+const DISPATCH_PASSWORD = process.env.DISPATCH_PASSWORD || "";
+const PHOTOS_DIR = path.join(path.dirname(DB_PATH), "dispatch-photos");
+fs.mkdirSync(PHOTOS_DIR, { recursive: true });
 const STRIPE_ACCOUNT_NAME = process.env.STRIPE_ACCOUNT_NAME || "Haul4MeNow";
 const STRIPE_LIVEMODE = String(process.env.STRIPE_LIVEMODE || "false") === "true";
 
@@ -106,7 +118,59 @@ CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dispatch_drivers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'Driver',
+  vehicle TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dispatch_jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
+  service TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  date TEXT,
+  window_slot TEXT,
+  items TEXT NOT NULL DEFAULT '',
+  price REAL,
+  disposal INTEGER NOT NULL DEFAULT 0,
+  driver_id INTEGER,
+  status TEXT NOT NULL DEFAULT 'not_started',
+  t_started INTEGER,
+  t_arrived INTEGER,
+  t_loaded INTEGER,
+  t_dump_done INTEGER,
+  t_completed INTEGER,
+  photo_count INTEGER NOT NULL DEFAULT 0,
+  signature INTEGER NOT NULL DEFAULT 0,
+  signature_file TEXT,
+  source TEXT NOT NULL DEFAULT 'manual',
+  source_quote_id INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dispatch_jobs_source_quote_unique
+  ON dispatch_jobs (source_quote_id) WHERE source_quote_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS dispatch_photos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL,
+  filename TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
 `);
+
+// Seed the driver roster with the owner as Driver #1 (exactly once).
+{
+  const anyDriver = db.prepare("SELECT id FROM dispatch_drivers LIMIT 1").get();
+  if (!anyDriver) {
+    db.prepare(
+      "INSERT INTO dispatch_drivers (name, role, vehicle, created_at) VALUES (?, ?, ?, ?)"
+    ).run("Rokk", "Owner · Driver #1", "2018 GMC Sierra 1500", Date.now());
+  }
+}
 
 // Seed the four window closures exactly once (a meta flag, so an owner
 // reopening a date in the queue is never overridden by a restart).
@@ -554,6 +618,354 @@ function ownerAuthorized(req, args) {
   return false;
 }
 
+// ---------------------------------------------------------------- dispatch app
+
+const DISPATCH_STATUSES = [
+  "not_started",
+  "started",
+  "arrived",
+  "loaded",
+  "dump_done",
+  "completed",
+];
+const dispatchSessions = new Map(); // token -> expiresAt (ms)
+
+function dispatchConfigured() {
+  return Boolean(DISPATCH_PASSWORD);
+}
+
+function parseCookies(req) {
+  const out = {};
+  const raw = req.headers.cookie || "";
+  for (const part of raw.split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+function dispatchAuthed(req) {
+  if (!dispatchConfigured()) return false;
+  const header = req.headers["x-dispatch-password"];
+  if (header && header === DISPATCH_PASSWORD) return true;
+  const token = parseCookies(req).h4m_dispatch;
+  if (token && dispatchSessions.has(token)) {
+    if (dispatchSessions.get(token) > Date.now()) return true;
+    dispatchSessions.delete(token);
+  }
+  return false;
+}
+
+function rowToDispatchJob(r) {
+  const photos = db
+    .prepare("SELECT filename FROM dispatch_photos WHERE job_id = ? ORDER BY id ASC")
+    .all(r.id)
+    .map((p) => p.filename);
+  return {
+    id: r.id,
+    customer: r.customer,
+    phone: r.phone,
+    service: r.service,
+    address: r.address,
+    date: r.date,
+    window_slot: r.window_slot,
+    items: r.items,
+    price: r.price,
+    disposal: Boolean(r.disposal),
+    driver_id: r.driver_id,
+    status: r.status,
+    t_started: r.t_started,
+    t_arrived: r.t_arrived,
+    t_loaded: r.t_loaded,
+    t_dump_done: r.t_dump_done,
+    t_completed: r.t_completed,
+    photo_count: r.photo_count,
+    photos,
+    signature: Boolean(r.signature),
+    source: r.source,
+    source_quote_id: r.source_quote_id,
+    source_quote_ref: r.source_quote_id ? referenceFor(r.source_quote_id) : null,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  };
+}
+
+function getDispatchJob(id) {
+  const row = db.prepare("SELECT * FROM dispatch_jobs WHERE id = ?").get(id);
+  return row ? rowToDispatchJob(row) : null;
+}
+
+function readJsonBody(req, limit = 8_000_000) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.on("data", (c) => {
+      body += c;
+      if (body.length > limit) {
+        reject(fail(413, "That upload is too large."));
+        req.destroy();
+      }
+    });
+    req.on("end", () => {
+      if (!body) return resolve({});
+      try {
+        resolve(JSON.parse(body));
+      } catch {
+        reject(fail(400, "Request body was not valid JSON."));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function saveDataUrlImage(dataUrl, prefix) {
+  const m = /^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i.exec(String(dataUrl || ""));
+  if (!m) throw fail(400, "That file is not an image we can store.");
+  const ext = m[1].toLowerCase() === "jpeg" ? "jpg" : m[1].toLowerCase();
+  const buf = Buffer.from(m[2], "base64");
+  if (buf.length > 6_000_000) throw fail(413, "That image is too large.");
+  const filename = `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.${ext}`;
+  fs.writeFileSync(path.join(PHOTOS_DIR, filename), buf);
+  return filename;
+}
+
+// Handles every /dispatch* request. Returns true when it responded.
+async function handleDispatch(req, res, url) {
+  const p = url.pathname;
+
+  // Login / logout (JSON).
+  if (p === "/dispatch/login" && req.method === "POST") {
+    if (!dispatchConfigured())
+      return sendJson(res, 503, { error: "Dispatch is not configured yet." }), true;
+    const body = await readJsonBody(req, 10_000);
+    if (String(body.password || "") !== DISPATCH_PASSWORD)
+      return sendJson(res, 401, { error: "That password is not right." }), true;
+    const token = crypto.randomBytes(24).toString("hex");
+    dispatchSessions.set(token, Date.now() + 30 * 24 * 3600 * 1000);
+    const secure = req.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
+    return (
+      sendJson(res, 200, { ok: true }, {
+        "set-cookie": `h4m_dispatch=${token}; HttpOnly; Path=/dispatch; Max-Age=${30 * 24 * 3600}; SameSite=Lax${secure}`,
+      }),
+      true
+    );
+  }
+  if (p === "/dispatch/logout" && req.method === "POST") {
+    const token = parseCookies(req).h4m_dispatch;
+    if (token) dispatchSessions.delete(token);
+    return (
+      sendJson(res, 200, { ok: true }, {
+        "set-cookie": "h4m_dispatch=; HttpOnly; Path=/dispatch; Max-Age=0; SameSite=Lax",
+      }),
+      true
+    );
+  }
+
+  // JSON API.
+  if (p.startsWith("/dispatch/api/")) {
+    if (!dispatchAuthed(req)) {
+      return (
+        sendJson(res, 401, {
+          error: dispatchConfigured()
+            ? "Dispatch login required."
+            : "Dispatch is not configured yet.",
+          configured: dispatchConfigured(),
+        }),
+        true
+      );
+    }
+    try {
+      if (p === "/dispatch/api/state" && req.method === "GET") {
+        const drivers = db
+          .prepare("SELECT * FROM dispatch_drivers WHERE active = 1 ORDER BY id ASC")
+          .all();
+        const jobs = db
+          .prepare("SELECT * FROM dispatch_jobs ORDER BY id ASC")
+          .all()
+          .map(rowToDispatchJob);
+        return sendJson(res, 200, { drivers, jobs, today: todayInLA(), slots: SLOTS }), true;
+      }
+
+      if (p === "/dispatch/api/jobs" && req.method === "POST") {
+        const a = await readJsonBody(req, 100_000);
+        const customer = String(a.customer ?? "").trim();
+        if (!customer) throw fail(400, "Add the customer name.");
+        const date = a.date ? String(a.date) : null;
+        if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date))
+          throw fail(400, "Date must be YYYY-MM-DD.");
+        const windowSlot = a.windowSlot ? String(a.windowSlot) : null;
+        if (windowSlot && !SLOTS.some((s) => s.slot === windowSlot))
+          throw fail(400, `Unknown window slot: ${windowSlot}`);
+        const now = Date.now();
+        const info = db
+          .prepare(
+            `INSERT INTO dispatch_jobs (customer, phone, service, address, date,
+               window_slot, items, price, disposal, driver_id, source, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`
+          )
+          .run(
+            customer,
+            String(a.phone ?? ""),
+            String(a.service ?? ""),
+            String(a.address ?? ""),
+            date,
+            windowSlot,
+            String(a.items ?? ""),
+            a.price == null || a.price === "" ? null : Number(a.price),
+            a.disposal ? 1 : 0,
+            a.driverId ? Number(a.driverId) : null,
+            now,
+            now
+          );
+        return sendJson(res, 200, { job: getDispatchJob(Number(info.lastInsertRowid)) }), true;
+      }
+
+      const jobMatch = /^\/dispatch\/api\/jobs\/(\d+)\/(assign|status|undo|photo|signature)$/.exec(p);
+      if (jobMatch && req.method === "POST") {
+        const jobId = Number(jobMatch[1]);
+        const row = db.prepare("SELECT * FROM dispatch_jobs WHERE id = ?").get(jobId);
+        if (!row) throw fail(404, "That job no longer exists.");
+        const a = await readJsonBody(req);
+        const now = Date.now();
+        if (jobMatch[2] === "assign") {
+          db.prepare("UPDATE dispatch_jobs SET driver_id = ?, updated_at = ? WHERE id = ?")
+            .run(a.driverId ? Number(a.driverId) : null, now, jobId);
+        } else if (jobMatch[2] === "status") {
+          const status = String(a.status || "");
+          if (!DISPATCH_STATUSES.includes(status))
+            throw fail(400, `Unknown status: ${status}`);
+          if (status === "completed" && !(row.photo_count >= 1 && row.signature === 1))
+            throw fail(
+              400,
+              "A job can't be completed until at least one confirmation photo and a signature are recorded."
+            );
+          db.prepare(
+            `UPDATE dispatch_jobs SET status = ?, t_${status} = ?, updated_at = ? WHERE id = ?`
+          ).run(status, now, now, jobId);
+        } else if (jobMatch[2] === "undo") {
+          const idx = DISPATCH_STATUSES.indexOf(row.status);
+          if (idx <= 0) throw fail(400, "This job is already at the first step.");
+          const prev = DISPATCH_STATUSES[idx - 1];
+          db.prepare(
+            `UPDATE dispatch_jobs SET status = ?, t_${row.status} = NULL, updated_at = ? WHERE id = ?`
+          ).run(prev, now, jobId);
+        } else if (jobMatch[2] === "photo") {
+          const filename = saveDataUrlImage(a.dataUrl, `job-${jobId}`);
+          db.prepare(
+            "INSERT INTO dispatch_photos (job_id, filename, created_at) VALUES (?, ?, ?)"
+          ).run(jobId, filename, now);
+          db.prepare(
+            "UPDATE dispatch_jobs SET photo_count = photo_count + 1, updated_at = ? WHERE id = ?"
+          ).run(now, jobId);
+        } else if (jobMatch[2] === "signature") {
+          const filename = saveDataUrlImage(a.dataUrl, `job-${jobId}-sig`);
+          db.prepare(
+            "UPDATE dispatch_jobs SET signature = 1, signature_file = ?, updated_at = ? WHERE id = ?"
+          ).run(filename, now, jobId);
+        }
+        return sendJson(res, 200, { job: getDispatchJob(jobId) }), true;
+      }
+
+      // Website queue: booked/scheduled quotes + import (deduped).
+      if (p === "/dispatch/api/queue" && req.method === "GET") {
+        const rows = db
+          .prepare(
+            "SELECT * FROM quotes WHERE status IN ('scheduled', 'booked') ORDER BY id DESC"
+          )
+          .all();
+        const quotes = rows.map((r) => {
+          const q = rowToQuote(r);
+          const imported = db
+            .prepare("SELECT id FROM dispatch_jobs WHERE source_quote_id = ?")
+            .get(r.id);
+          return { ...q, imported: Boolean(imported) };
+        });
+        return sendJson(res, 200, { quotes }), true;
+      }
+      if (p === "/dispatch/api/import" && req.method === "POST") {
+        const a = await readJsonBody(req, 10_000);
+        const quoteId = Number(a.quoteId);
+        const q = db.prepare("SELECT * FROM quotes WHERE id = ?").get(quoteId);
+        if (!q) throw fail(404, "That quote no longer exists.");
+        const existing = db
+          .prepare("SELECT * FROM dispatch_jobs WHERE source_quote_id = ?")
+          .get(quoteId);
+        if (existing)
+          return sendJson(res, 200, { job: rowToDispatchJob(existing), duplicate: true }), true;
+        const address = [q.street, q.city, q.state, q.zip]
+          .filter((x) => String(x || "").trim())
+          .join(", ");
+        const now = Date.now();
+        const info = db
+          .prepare(
+            `INSERT INTO dispatch_jobs (customer, phone, service, address, date,
+               window_slot, items, price, disposal, driver_id, source,
+               source_quote_id, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 'website', ?, ?, ?)`
+          )
+          .run(
+            q.name,
+            q.phone || "",
+            q.service || q.kind || "",
+            address,
+            q.window_date || null,
+            q.window_slot || null,
+            q.description || "",
+            q.estimate_total != null ? q.estimate_total : q.payment_amount,
+            quoteId,
+            now,
+            now
+          );
+        return (
+          sendJson(res, 200, { job: getDispatchJob(Number(info.lastInsertRowid)), duplicate: false }),
+          true
+        );
+      }
+
+      return sendJson(res, 404, { error: "Unknown dispatch endpoint." }), true;
+    } catch (err) {
+      return (
+        sendJson(res, err.status || 500, {
+          error: err.status ? err.message : "Something went wrong. Please try again.",
+        }),
+        true
+      );
+    }
+  }
+
+  // Stored job photos (login required).
+  if (p.startsWith("/dispatch/photos/")) {
+    if (!dispatchAuthed(req)) return sendJson(res, 401, { error: "Dispatch login required." }), true;
+    const name = path.basename(decodeURIComponent(p.slice("/dispatch/photos/".length)));
+    const file = path.join(PHOTOS_DIR, name);
+    if (!fs.existsSync(file)) return sendJson(res, 404, { error: "Photo not found." }), true;
+    const ext = path.extname(file).toLowerCase();
+    res.writeHead(200, { "content-type": MIME[ext] || "application/octet-stream" });
+    fs.createReadStream(file).pipe(res);
+    return true;
+  }
+
+  // Static PWA shell + assets under /dispatch (public, so the login page
+  // and install assets load; data stays behind the API gate above).
+  if (p === "/dispatch" || p.startsWith("/dispatch/")) {
+    if (req.method !== "GET" && req.method !== "HEAD")
+      return sendJson(res, 405, { error: "Method not allowed" }), true;
+    const DISPATCH_DIR = path.join(PUBLIC_DIR, "dispatch");
+    let filePath = path.join(DISPATCH_DIR, decodeURIComponent(p.slice("/dispatch".length)));
+    if (!filePath.startsWith(DISPATCH_DIR)) return sendJson(res, 403, { error: "Forbidden" }), true;
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory())
+      filePath = path.join(DISPATCH_DIR, "index.html");
+    const ext = path.extname(filePath).toLowerCase();
+    const type =
+      ext === ".webmanifest" ? "application/manifest+json" : MIME[ext] || "application/octet-stream";
+    res.writeHead(200, { "content-type": type });
+    if (req.method === "HEAD") return res.end(), true;
+    fs.createReadStream(filePath).pipe(res);
+    return true;
+  }
+
+  return false;
+}
+
 // ---------------------------------------------------------------- http
 
 const MIME = {
@@ -577,11 +989,22 @@ function sendJson(res, status, obj, extraHeaders = {}) {
   res.end(body);
 }
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
 
   if (url.pathname === "/healthz") {
     return sendJson(res, 200, { ok: true });
+  }
+
+  // Hosted Dispatch PWA (/dispatch, /dispatch/api/*, photos, login).
+  if (url.pathname === "/dispatch" || url.pathname.startsWith("/dispatch/")) {
+    try {
+      if (await handleDispatch(req, res, url)) return;
+    } catch (err) {
+      return sendJson(res, err.status || 500, {
+        error: err.status ? err.message : "Something went wrong. Please try again.",
+      });
+    }
   }
 
   // Read-only queue sync for the Haul4MeNow Dispatch app import.

@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Haul4MeNow Dispatch</title>
+    <meta name="theme-color" content="#000000" />
+    <link rel="manifest" href="/dispatch/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/dispatch/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Dispatch" />
+    <link rel="icon" href="/dispatch/icons/icon-192.png" />
+    <link rel="shortcut icon" type="image/x-icon" href="/dispatch/icons/favicon.ico" />
+    <style>
+      :root {
+        --gold: #d4a017;
+        --gold-bright: #f0bc2c;
+        --black: #000000;
+        --panel: #141414;
+        --panel-2: #1e1e1e;
+        --line: #333333;
+        --text: #ffffff;
+        --muted: #bdbdbd;
+        --danger: #e5484d;
+        --ok: #46a758;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--black);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        -webkit-tap-highlight-color: transparent;
+      }
+      header {
+        position: sticky; top: 0; z-index: 10;
+        background: #000;
+        border-bottom: 2px solid var(--gold);
+        padding: 10px 14px;
+        display: flex; align-items: center; gap: 10px;
+      }
+      header img { height: 34px; width: auto; }
+      header .title { font-weight: 800; letter-spacing: 0.04em; font-size: 17px; }
+      header .title span { color: var(--gold); }
+      header .spacer { flex: 1; }
+      button {
+        font: inherit; cursor: pointer; border-radius: 10px;
+        border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+        padding: 10px 14px; min-height: 44px;
+      }
+      button.gold { background: var(--gold); border-color: var(--gold); color: #000; font-weight: 700; }
+      button.gold:active { background: var(--gold-bright); }
+      button.ghost { background: transparent; }
+      button.small { min-height: 38px; padding: 6px 10px; font-size: 14px; }
+      button:disabled { opacity: 0.45; cursor: default; }
+      main { padding: 14px; max-width: 760px; margin: 0 auto; padding-bottom: 90px; }
+      .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+      .tabs button { flex: 1; font-weight: 700; }
+      .tabs button.active { background: var(--gold); color: #000; border-color: var(--gold); }
+      .card {
+        background: var(--panel); border: 1px solid var(--line);
+        border-radius: 14px; padding: 14px; margin-bottom: 12px;
+      }
+      .card.queue-job { border-color: var(--gold); border-width: 2px; }
+      .card h3 { margin: 0 0 4px; font-size: 17px; }
+      .muted { color: var(--muted); font-size: 14px; }
+      .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+      .tag {
+        display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: 0.03em;
+        padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted);
+      }
+      .tag.gold { background: var(--gold); color: #000; border-color: var(--gold); }
+      .tag.status { color: #000; background: #eee; border-color: #eee; }
+      .tag.status.started, .tag.status.arrived { background: #ffd60a; border-color: #ffd60a; }
+      .tag.status.loaded, .tag.status.dump_done { background: #ffa726; border-color: #ffa726; }
+      .tag.status.completed { background: var(--ok); border-color: var(--ok); color: #fff; }
+      .price { color: var(--gold); font-weight: 800; font-size: 17px; }
+      label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+      input, select, textarea {
+        width: 100%; font: inherit; color: var(--text);
+        background: var(--panel-2); border: 1px solid var(--line);
+        border-radius: 10px; padding: 11px; min-height: 44px;
+      }
+      textarea { min-height: 70px; }
+      .flow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+      .flow button.done { background: var(--ok); border-color: var(--ok); color: #fff; }
+      .flow button.next { background: var(--gold); border-color: var(--gold); color: #000; font-weight: 700; }
+      .section-title { font-size: 15px; font-weight: 800; letter-spacing: 0.05em; color: var(--gold); margin: 20px 0 8px; text-transform: uppercase; }
+      .err { background: #3a1113; border: 1px solid var(--danger); color: #ffb3b5; padding: 10px 12px; border-radius: 10px; margin-bottom: 12px; display: none; }
+      .notice { background: var(--panel); border: 1px solid var(--gold); border-radius: 14px; padding: 18px; }
+      #login-wrap { max-width: 420px; margin: 8vh auto 0; padding: 0 14px; }
+      #login-wrap img { display: block; margin: 0 auto 14px; height: 64px; }
+      canvas#sigpad { background: #fff; border-radius: 10px; width: 100%; height: 160px; touch-action: none; }
+      .hidden { display: none !important; }
+      .photo-strip img { height: 64px; border-radius: 8px; margin: 6px 6px 0 0; border: 1px solid var(--line); }
+      footer { text-align: center; color: var(--muted); font-size: 12px; padding: 18px 0 30px; }
+      a.maplink { color: var(--gold); font-weight: 700; text-decoration: none; }
+    </style>
+  </head>
+  <body>
+    <!-- Login / not-configured view -->
+    <div id="login-wrap" class="hidden">
+      <img src="/assets/logo-full-g51944ct.png" alt="Haul4MeNow" />
+      <div class="notice" id="not-configured" class="hidden" style="display:none">
+        <h3 style="margin-top:0">Dispatch is not configured yet</h3>
+        <p class="muted">The dispatch password has not been set on the server. The site owner needs to add the <strong>DISPATCH_PASSWORD</strong> environment variable in Render, then this page will ask for it here.</p>
+      </div>
+      <div class="card" id="login-card">
+        <h3 style="margin-top:0">Dispatch login</h3>
+        <p class="muted">Owner and drivers use the dispatch password.</p>
+        <div class="err" id="login-err"></div>
+        <label for="pw">Password</label>
+        <input id="pw" type="password" autocomplete="current-password" />
+        <div style="height:12px"></div>
+        <button class="gold" id="login-btn" style="width:100%">Log in</button>
+      </div>
+    </div>
+
+    <!-- App view -->
+    <div id="app" class="hidden">
+      <header>
+        <img src="/assets/logo-icon-ghjgpe0q.png" alt="" />
+        <div class="title">HAUL<span>4</span>MENOW <span>DISPATCH</span></div>
+        <div class="spacer"></div>
+        <button class="ghost small" id="logout-btn">Log out</button>
+      </header>
+      <main>
+        <div class="err" id="app-err"></div>
+        <div class="tabs">
+          <button id="tab-dispatch" class="active">Dispatch</button>
+          <button id="tab-driver">Driver view</button>
+        </div>
+
+        <!-- Owner dispatch view -->
+        <section id="view-dispatch">
+          <div class="row">
+            <button class="gold" id="new-job-toggle">+ New job</button>
+            <button id="queue-toggle">Website queue import</button>
+          </div>
+
+          <div class="card hidden" id="new-job-card">
+            <h3>Create a job</h3>
+            <label>Customer name</label><input id="f-customer" />
+            <label>Phone</label><input id="f-phone" inputmode="tel" />
+            <label>Service type</label><input id="f-service" placeholder="e.g. Furniture removal" />
+            <label>Address</label><input id="f-address" placeholder="Street, City, ST ZIP" />
+            <label>Date</label><input id="f-date" type="date" />
+            <label>Pickup window</label>
+            <select id="f-window"></select>
+            <label>Items / notes</label><textarea id="f-items"></textarea>
+            <label>Price ($)</label><input id="f-price" type="number" min="0" step="1" />
+            <label class="row" style="margin-top:12px"><input id="f-disposal" type="checkbox" style="width:auto;min-height:auto" /> Disposal stop needed</label>
+            <label>Assign to</label><select id="f-driver"></select>
+            <div style="height:12px"></div>
+            <button class="gold" id="create-job-btn" style="width:100%">Save job</button>
+          </div>
+
+          <div class="card hidden" id="queue-card">
+            <h3>Website queue — booked &amp; scheduled</h3>
+            <p class="muted">Quotes marked booked or scheduled in the owner queue. Importing creates a dispatch job tagged “Website queue”. Importing the same quote twice never duplicates it.</p>
+            <div id="queue-list"></div>
+          </div>
+
+          <div class="section-title">Today</div>
+          <div id="board-today"></div>
+          <div class="section-title">Upcoming</div>
+          <div id="board-upcoming"></div>
+          <div class="section-title">Completed</div>
+          <div id="board-completed"></div>
+
+          <div class="section-title">Drivers</div>
+          <div id="roster"></div>
+        </section>
+
+        <!-- Driver view -->
+        <section id="view-driver" class="hidden">
+          <label>Driver</label>
+          <select id="driver-pick"></select>
+          <div class="section-title">Next job</div>
+          <div id="driver-next"></div>
+          <div class="section-title">My jobs</div>
+          <div id="driver-jobs"></div>
+          <div class="section-title">Completed</div>
+          <div id="driver-done"></div>
+        </section>
+      </main>
+      <footer>Haul4MeNow — Assembly &amp; Removal</footer>
+    </div>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const SLOT_LABELS = { "8-12": "8 AM–12 PM", "12-4": "12–4 PM", "4-8": "4–8 PM" };
+      const FLOW = [
+        ["started", "Start"],
+        ["arrived", "Arrived"],
+        ["loaded", "Loaded"],
+        ["dump_done", "Dump stop done"],
+        ["completed", "Completed"],
+      ];
+      const STATUS_LABEL = {
+        not_started: "Not started", started: "Started", arrived: "Arrived",
+        loaded: "Loaded", dump_done: "Dump stop done", completed: "Completed",
+      };
+      let state = null;
+      let view = "dispatch";
+
+      function showErr(id, msg) {
+        const el = $(id);
+        el.textContent = msg || "";
+        el.style.display = msg ? "block" : "none";
+      }
+      async function api(path, opts = {}) {
+        const res = await fetch(path, {
+          headers: { "content-type": "application/json" },
+          ...opts,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) { showLogin(); throw new Error("Login required."); }
+        if (!res.ok) throw new Error(data.error || "Something went wrong.");
+        return data;
+      }
+      function esc(s) {
+        return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      }
+      function money(n) { return n == null ? "" : "$" + Number(n).toFixed(2); }
+      function driverName(id) {
+        const d = (state.drivers || []).find((d) => d.id === id);
+        return d ? d.name : "Unassigned";
+      }
+
+      function jobCard(job, { driverMode = false } = {}) {
+        const idx = FLOW.findIndex(([s]) => s === job.status);
+        const flowBtns = FLOW.map(([s, label], i) => {
+          let cls = "";
+          if (job.status === s || (s === "dump_done" && job.status === "completed") || i < idx) cls = "done";
+          else if (i === idx + 1 || (job.status === "not_started" && s === "started")) cls = "next";
+          const done = i < idx || job.status === "completed";
+          return `<button class="${cls}" data-status="${s}" data-job="${job.id}" ${done && job.status !== s ? "disabled" : ""}>${done && job.status !== s ? "✓ " : ""}${label}${job.status === s ? " ✓" : ""}</button>`;
+        }).join("");
+        const maps = job.address
+          ? `<a class="maplink" target="_blank" rel="noopener" href="https://maps.apple.com/?q=${encodeURIComponent(job.address)}">Apple Maps</a> · <a class="maplink" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.address)}">Google Maps</a>`
+          : "";
+        const assign = driverMode ? "" : `
+          <div class="row" style="margin-top:10px">
+            <select data-assign="${job.id}" style="flex:1">
+              <option value="">Unassigned</option>
+              ${state.drivers.map((d) => `<option value="${d.id}" ${job.driver_id === d.id ? "selected" : ""}>${esc(d.name)}</option>`).join("")}
+            </select>
+            <button class="small" data-assign-btn="${job.id}">Assign</button>
+          </div>`;
+        const undo = job.status !== "not_started"
+          ? `<button class="small ghost" data-undo="${job.id}">↩ Undo last step</button>` : "";
+        return `
+        <div class="card ${job.source === "website" ? "queue-job" : ""}" data-card="${job.id}">
+          <div class="row">
+            <h3 style="flex:1">${esc(job.customer || "Customer")}</h3>
+            <span class="price">${money(job.price)}</span>
+          </div>
+          <div class="row">
+            <span class="tag status ${job.status}">${STATUS_LABEL[job.status] || job.status}</span>
+            ${job.source === "website" ? `<span class="tag gold">Website queue${job.source_quote_ref ? " · " + esc(job.source_quote_ref) : ""}</span>` : ""}
+            ${job.disposal ? `<span class="tag">Disposal stop</span>` : ""}
+            <span class="tag">${esc(driverName(job.driver_id))}</span>
+          </div>
+          <p class="muted" style="margin:8px 0 2px">${esc(job.service || "")}${job.service ? " · " : ""}${esc(job.date || "")}${job.window_slot ? " · " + (SLOT_LABELS[job.window_slot] || job.window_slot) : ""}</p>
+          ${job.address ? `<p style="margin:2px 0">${esc(job.address)}<br/>${maps}</p>` : ""}
+          ${job.phone ? `<p class="muted" style="margin:2px 0">📞 ${esc(job.phone)}</p>` : ""}
+          ${job.items ? `<p class="muted" style="margin:2px 0">${esc(job.items)}</p>` : ""}
+          <p class="muted" style="margin:6px 0 0">Photos: ${job.photo_count || 0} · Signature: ${job.signature ? "on file ✓" : "not yet"}</p>
+          <div class="photo-strip" data-photos="${job.id}"></div>
+          <div class="flow">${flowBtns}</div>
+          <div class="row" style="margin-top:8px">
+            <label class="small" style="margin:0">📷 Add photo <input type="file" accept="image/*" capture="environment" data-photo="${job.id}" class="hidden" /></label>
+            <button class="small" data-sig="${job.id}">✍ Signature</button>
+            ${undo}
+          </div>
+          <div class="hidden" data-sigwrap="${job.id}" style="margin-top:10px">
+            <canvas id="sigpad" width="640" height="320"></canvas>
+            <div class="row" style="margin-top:8px">
+              <button class="small gold" data-sigsave="${job.id}">Save signature</button>
+              <button class="small" data-sigclear="${job.id}">Clear</button>
+            </div>
+          </div>
+          ${assign}
+        </div>`;
+      }
+
+      function bindCards(root) {
+        root.querySelectorAll("button[data-status]").forEach((b) =>
+          b.addEventListener("click", () => setStatus(Number(b.dataset.job), b.dataset.status)));
+        root.querySelectorAll("button[data-undo]").forEach((b) =>
+          b.addEventListener("click", () => undoStatus(Number(b.dataset.undo))));
+        root.querySelectorAll("button[data-assign-btn]").forEach((b) =>
+          b.addEventListener("click", () => {
+            const sel = root.querySelector(`select[data-assign="${b.dataset.assignBtn}"]`);
+            assignJob(Number(b.dataset.assignBtn), sel.value ? Number(sel.value) : null);
+          }));
+        root.querySelectorAll("input[data-photo]").forEach((inp) =>
+          inp.addEventListener("change", () => uploadPhoto(Number(inp.dataset.photo), inp)));
+        root.querySelectorAll("button[data-sig]").forEach((b) =>
+          b.addEventListener("click", () => {
+            const wrap = root.querySelector(`[data-sigwrap="${b.dataset.sig}"]`);
+            wrap.classList.toggle("hidden");
+            if (!wrap.classList.contains("hidden")) initSigPad(wrap.querySelector("canvas"));
+          }));
+        root.querySelectorAll("button[data-sigclear]").forEach((b) =>
+          b.addEventListener("click", () => {
+            const c = root.querySelector(`[data-sigwrap="${b.dataset.sigclear}"] canvas`);
+            c.getContext("2d").clearRect(0, 0, c.width, c.height);
+          }));
+        root.querySelectorAll("button[data-sigsave]").forEach((b) =>
+          b.addEventListener("click", () => saveSignature(Number(b.dataset.sigsave), root)));
+        root.querySelectorAll("[data-photos]").forEach((strip) => {
+          const job = state.jobs.find((j) => j.id === Number(strip.dataset.photos));
+          if (job && job.photos && job.photos.length) {
+            strip.innerHTML = job.photos.map((p) => `<img src="/dispatch/photos/${encodeURIComponent(p)}" alt="Job photo" />`).join("");
+          }
+        });
+      }
+
+      let sigState = null;
+      function initSigPad(canvas) {
+        const ctx = canvas.getContext("2d");
+        ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.strokeStyle = "#000";
+        sigState = { canvas, drawing: false };
+        const pos = (e) => {
+          const r = canvas.getBoundingClientRect();
+          const t = e.touches ? e.touches[0] : e;
+          return { x: (t.clientX - r.left) * (canvas.width / r.width), y: (t.clientY - r.top) * (canvas.height / r.height) };
+        };
+        const start = (e) => { sigState.drawing = true; const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); e.preventDefault(); };
+        const move = (e) => { if (!sigState.drawing) return; const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); e.preventDefault(); };
+        const end = () => { sigState.drawing = false; };
+        canvas.onmousedown = start; canvas.onmousemove = move; canvas.onmouseup = end;
+        canvas.ontouchstart = start; canvas.ontouchmove = move; canvas.ontouchend = end;
+      }
+
+      async function refresh() {
+        state = await api("/dispatch/api/state");
+        render();
+      }
+      function render() {
+        const today = state.today;
+        const jobs = state.jobs;
+        const byDate = (a, b) => (a.date || "").localeCompare(b.date || "") || a.id - b.id;
+        const open = jobs.filter((j) => j.status !== "completed").sort(byDate);
+        const done = jobs.filter((j) => j.status === "completed").sort((a, b) => (b.t_completed || 0) - (a.t_completed || 0));
+        $("board-today").innerHTML = open.filter((j) => j.date === today).map((j) => jobCard(j)).join("") || `<p class="muted">No jobs today.</p>`;
+        $("board-upcoming").innerHTML = open.filter((j) => j.date !== today).map((j) => jobCard(j)).join("") || `<p class="muted">No upcoming jobs.</p>`;
+        const total = done.reduce((s, j) => s + (Number(j.price) || 0), 0);
+        $("board-completed").innerHTML = (done.map((j) => jobCard(j)).join("") || `<p class="muted">No completed jobs yet.</p>`) +
+          (done.length ? `<p class="muted">${done.length} completed · ${money(total)} total</p>` : "");
+        $("roster").innerHTML = state.drivers.map((d) => `
+          <div class="card"><div class="row"><h3 style="flex:1">${esc(d.name)}</h3><span class="tag gold">${esc(d.role)}</span></div>
+          <p class="muted" style="margin:4px 0 0">${esc(d.vehicle || "")}</p></div>`).join("");
+        const sel = $("f-driver");
+        sel.innerHTML = `<option value="">Unassigned</option>` + state.drivers.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join("");
+        // Driver view
+        const pick = $("driver-pick");
+        const cur = pick.value;
+        pick.innerHTML = state.drivers.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join("");
+        if (cur) pick.value = cur;
+        renderDriver();
+        bindCards($("view-dispatch"));
+      }
+      function renderDriver() {
+        const did = Number($("driver-pick").value) || (state.drivers[0] && state.drivers[0].id);
+        const mine = state.jobs.filter((j) => j.driver_id === did);
+        const open = mine.filter((j) => j.status !== "completed")
+          .sort((a, b) => (a.date || "").localeCompare(b.date || "") || a.id - b.id);
+        const done = mine.filter((j) => j.status === "completed");
+        $("driver-next").innerHTML = open.length ? jobCard(open[0], { driverMode: true }) : `<p class="muted">No jobs assigned.</p>`;
+        $("driver-jobs").innerHTML = open.slice(1).map((j) => jobCard(j, { driverMode: true })).join("") || `<p class="muted">Nothing after the next job.</p>`;
+        $("driver-done").innerHTML = done.map((j) => jobCard(j, { driverMode: true })).join("") || `<p class="muted">No completed jobs yet.</p>`;
+        bindCards($("view-driver"));
+      }
+
+      async function setStatus(jobId, status) {
+        showErr("app-err", "");
+        try {
+          await api(`/dispatch/api/jobs/${jobId}/status`, { method: "POST", body: JSON.stringify({ status }) });
+          await refresh();
+        } catch (e) { showErr("app-err", e.message); }
+      }
+      async function undoStatus(jobId) {
+        if (!confirm("Step this job back one status?")) return;
+        try {
+          await api(`/dispatch/api/jobs/${jobId}/undo`, { method: "POST", body: "{}" });
+          await refresh();
+        } catch (e) { showErr("app-err", e.message); }
+      }
+      async function assignJob(jobId, driverId) {
+        try {
+          await api(`/dispatch/api/jobs/${jobId}/assign`, { method: "POST", body: JSON.stringify({ driverId }) });
+          await refresh();
+        } catch (e) { showErr("app-err", e.message); }
+      }
+      function uploadPhoto(jobId, input) {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async () => {
+          try {
+            await api(`/dispatch/api/jobs/${jobId}/photo`, { method: "POST", body: JSON.stringify({ dataUrl: reader.result }) });
+            await refresh();
+          } catch (e) { showErr("app-err", e.message); }
+        };
+        reader.readAsDataURL(file);
+      }
+      async function saveSignature(jobId, root) {
+        const canvas = root.querySelector(`[data-sigwrap="${jobId}"] canvas`);
+        try {
+          await api(`/dispatch/api/jobs/${jobId}/signature`, { method: "POST", body: JSON.stringify({ dataUrl: canvas.toDataURL("image/png") }) });
+          await refresh();
+        } catch (e) { showErr("app-err", e.message); }
+      }
+
+      async function loadQueue() {
+        const data = await api("/dispatch/api/queue");
+        const el = $("queue-list");
+        if (!data.quotes.length) { el.innerHTML = `<p class="muted">No booked or scheduled quotes waiting.</p>`; return; }
+        el.innerHTML = data.quotes.map((q) => `
+          <div class="card ${q.imported ? "" : "queue-job"}">
+            <div class="row"><h3 style="flex:1">${esc(q.name)}</h3><span class="price">${money(q.estimate_total ?? q.payment_amount)}</span></div>
+            <p class="muted" style="margin:4px 0">${esc(q.service || q.kind || "")} · ${esc(q.window_date || "No date")} ${q.window_slot ? "· " + (SLOT_LABELS[q.window_slot] || q.window_slot) : ""} · ${esc(q.status)}</p>
+            ${q.imported ? `<span class="tag">Already in Dispatch</span>` : `<button class="small gold" data-import="${q.id}">Import to Dispatch</button>`}
+          </div>`).join("");
+        el.querySelectorAll("button[data-import]").forEach((b) =>
+          b.addEventListener("click", async () => {
+            try {
+              await api("/dispatch/api/import", { method: "POST", body: JSON.stringify({ quoteId: Number(b.dataset.import) }) });
+              await loadQueue(); await refresh();
+            } catch (e) { showErr("app-err", e.message); }
+          }));
+      }
+
+      function showLogin() {
+        $("app").classList.add("hidden");
+        $("login-wrap").classList.remove("hidden");
+      }
+      async function boot() {
+        let probe;
+        try {
+          const res = await fetch("/dispatch/api/state");
+          probe = await res.json().catch(() => ({}));
+          if (res.status === 401) {
+            $("login-wrap").classList.remove("hidden");
+            if (probe.configured === false) {
+              $("not-configured").style.display = "block";
+              $("login-card").style.display = "none";
+            }
+            return;
+          }
+          if (!res.ok) throw new Error(probe.error || "Could not load Dispatch.");
+          state = probe;
+          $("login-wrap").classList.add("hidden");
+          $("app").classList.remove("hidden");
+          const w = $("f-window");
+          w.innerHTML = Object.entries(SLOT_LABELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+          $("f-date").value = state.today;
+          render();
+        } catch (e) {
+          $("login-wrap").classList.remove("hidden");
+          showErr("login-err", e.message);
+        }
+      }
+
+      $("login-btn").addEventListener("click", async () => {
+        showErr("login-err", "");
+        try {
+          const res = await fetch("/dispatch/login", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ password: $("pw").value }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || "Login failed.");
+          await boot();
+        } catch (e) { showErr("login-err", e.message); }
+      });
+      $("pw").addEventListener("keydown", (e) => { if (e.key === "Enter") $("login-btn").click(); });
+      $("logout-btn").addEventListener("click", async () => {
+        await fetch("/dispatch/logout", { method: "POST" }).catch(() => {});
+        location.reload();
+      });
+      $("tab-dispatch").addEventListener("click", () => {
+        view = "dispatch";
+        $("tab-dispatch").classList.add("active"); $("tab-driver").classList.remove("active");
+        $("view-dispatch").classList.remove("hidden"); $("view-driver").classList.add("hidden");
+      });
+      $("tab-driver").addEventListener("click", () => {
+        view = "driver";
+        $("tab-driver").classList.add("active"); $("tab-dispatch").classList.remove("active");
+        $("view-driver").classList.remove("hidden"); $("view-dispatch").classList.add("hidden");
+        renderDriver();
+      });
+      $("driver-pick").addEventListener("change", renderDriver);
+      $("new-job-toggle").addEventListener("click", () => $("new-job-card").classList.toggle("hidden"));
+      $("queue-toggle").addEventListener("click", async () => {
+        $("queue-card").classList.toggle("hidden");
+        if (!$("queue-card").classList.contains("hidden")) {
+          try { await loadQueue(); } catch (e) { showErr("app-err", e.message); }
+        }
+      });
+      $("create-job-btn").addEventListener("click", async () => {
+        showErr("app-err", "");
+        try {
+          await api("/dispatch/api/jobs", {
+            method: "POST",
+            body: JSON.stringify({
+              customer: $("f-customer").value, phone: $("f-phone").value,
+              service: $("f-service").value, address: $("f-address").value,
+              date: $("f-date").value, windowSlot: $("f-window").value,
+              items: $("f-items").value,
+              price: $("f-price").value === "" ? null : Number($("f-price").value),
+              disposal: $("f-disposal").checked,
+              driverId: $("f-driver").value ? Number($("f-driver").value) : null,
+            }),
+          });
+          $("new-job-card").classList.add("hidden");
+          await refresh();
+        } catch (e) { showErr("app-err", e.message); }
+      });
+
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/dispatch/sw.js").catch(() => {});
+      }
+      boot();
+    </script>
+  </body>
+</html>
