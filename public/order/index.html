@@ -190,7 +190,15 @@
           <input id="f-city" autocomplete="address-level2" />
           <label for="f-zip">ZIP</label>
           <input id="f-zip" inputmode="numeric" autocomplete="postal-code" />
-          <label for="f-notes">Anything we should know? (items, stairs, gate codes)</label>
+          <label for="f-stairs">Stairs at the pickup? <span class="muted">($15 per flight after the first flight)</span></label>
+          <select id="f-stairs">
+            <option value="0" selected>No stairs — ground level</option>
+            <option value="1">1 flight of stairs</option>
+            <option value="2">2 flights of stairs</option>
+            <option value="3">3 flights of stairs</option>
+            <option value="4">4 or more flights of stairs</option>
+          </select>
+          <label for="f-notes">Anything we should know? (items, gate codes)</label>
           <textarea id="f-notes"></textarea>
           <label class="check" for="f-heavy">
             <input type="checkbox" id="f-heavy" />
@@ -373,6 +381,7 @@
       ];
       const REMOVAL_ITEMS = REMOVAL_GROUPS.flatMap((g) => g.items);
       const HEAVY_FEE = 75;
+      const STAIRS_FEE_PER_FLIGHT = 15;
       const MIN_JOB_FEE = 88;
       const MATTRESS = [
         { id: "m-twin", name: "Twin", price: 40 },
@@ -460,15 +469,23 @@
         return { list, total };
       }
 
+      function stairsFee() {
+        const flights = parseInt($("f-stairs").value, 10) || 0;
+        return Math.max(0, flights - 1) * STAIRS_FEE_PER_FLIGHT;
+      }
+
       function currentEstimate() {
         if (state.svc === "removal") {
           const load = LOADS.find((l) => l.id === state.load);
           if (!load) return null;
-          const fee = state.heavy ? HEAVY_FEE : 0;
+          const fee = (state.heavy ? HEAVY_FEE : 0) + stairsFee();
+          const feeParts = [];
+          if (state.heavy) feeParts.push("heavy load fee (" + money(HEAVY_FEE) + ")");
+          if (stairsFee()) feeParts.push("stairs fee (" + money(stairsFee()) + ")");
           return {
             label: money(load.low + fee) + "–" + money(load.high + fee),
             low: load.low + fee, high: load.high + fee, total: null,
-            summary: "Junk removal — " + load.name + (fee ? " + heavy load fee (" + money(fee) + ")" : ""),
+            summary: "Junk removal — " + load.name + (feeParts.length ? " + " + feeParts.join(" + ") : ""),
           };
         }
         const { list, total: raw } = chosenItems();
@@ -477,6 +494,7 @@
         const parts = [];
         if (state.svc === "items" && total < MIN_JOB_FEE) { total = MIN_JOB_FEE; parts.push("minimum job fee applied"); }
         if (state.heavy) { total += HEAVY_FEE; parts.push("heavy load fee (" + money(HEAVY_FEE) + ")"); }
+        if (stairsFee()) { total += stairsFee(); parts.push("stairs fee (" + money(stairsFee()) + ")"); }
         const label = state.svc === "assembly" ? "Assembly" : state.svc === "disassembly" ? "Disassembly" : state.svc === "mounting" ? "Mounting" : state.svc === "items" ? "Single-item removal" : "Mattress set-up";
         const summary = label + ": " + list.join(", ") + (parts.length ? " — " + parts.join(", ") : "");
         return { label: money(total), low: null, high: null, total, summary };
@@ -568,7 +586,9 @@
         if (phone.length < 7) { showErr("book-err", "Please add a phone number we can reach you on."); return; }
         if (!state.day || !state.slot) { showErr("book-err", "Please pick a pickup day and window."); return; }
         const notes = $("f-notes").value.trim();
-        const description = [est.summary, notes].filter(Boolean).join(" — ");
+        const stairsVal = $("f-stairs").value;
+        const stairs = stairsVal === "0" ? "Stairs: none (ground level)" : stairsVal === "4" ? "Stairs: 4+ flights" : "Stairs: " + stairsVal + (stairsVal === "1" ? " flight" : " flights");
+        const description = [est.summary, stairs, notes].filter(Boolean).join(" — ");
         const btn = $("submit-btn");
         btn.disabled = true;
         btn.textContent = "Booking…";
@@ -682,6 +702,7 @@
         state.heavy = $("f-heavy").checked;
         refreshEstimate();
       });
+      $("f-stairs").addEventListener("change", refreshEstimate);
       $("submit-btn").addEventListener("click", submit);
       $("track-btn").addEventListener("click", () => track(false));
       $("done-track").addEventListener("click", () => {
