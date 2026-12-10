@@ -141,6 +141,8 @@
           <button data-svc="removal" class="active">Junk removal</button>
           <button data-svc="items">Single items</button>
           <button data-svc="assembly">Assembly</button>
+          <button data-svc="disassembly">Disassembly</button>
+          <button data-svc="mounting">Mounting</button>
           <button data-svc="mattress">Mattress set-up</button>
         </div>
 
@@ -157,6 +159,16 @@
         <div id="svc-assembly" class="hidden">
           <p class="lede">Flat per-piece assembly pricing. Add the pieces you need built.</p>
           <div class="card" id="assembly-items"></div>
+        </div>
+
+        <div id="svc-disassembly" class="hidden">
+          <p class="lede">Moving, storing, or returning furniture? We take it apart piece by piece so it travels safely. Flat per-piece pricing, same rates as assembly.</p>
+          <div class="card" id="disassembly-items"></div>
+        </div>
+
+        <div id="svc-mounting" class="hidden">
+          <p class="lede">TVs, soundbars, mirrors, shelves and curtain rods — mounted level, secure, and into studs wherever the wall allows.</p>
+          <div class="card" id="mounting-items"></div>
         </div>
 
         <div id="svc-mattress" class="hidden">
@@ -232,7 +244,7 @@
       </section>
 
       <footer>
-        Junk removal, furniture assembly &amp; moving help in Los Angeles and the San Fernando Valley.<br />
+        Junk removal, furniture assembly, disassembly &amp; mounting in Los Angeles and the San Fernando Valley.<br />
         <a href="https://haul4menow.com">haul4menow.com</a>
       </footer>
     </main>
@@ -279,6 +291,33 @@
         { id: "sofa", name: "Sofa", price: 80 },
         { id: "wardrobe", name: "Wardrobe", price: 120 },
         { id: "tv-mount", name: "TV wall mounting", price: 150 },
+      ];
+      // Disassembly is priced per piece at the website's standard rates.
+      const DISASSEMBLY = [
+        { id: "dz-bed-tf", name: "Bed frame — twin / full", price: 45 },
+        { id: "dz-bed-qk", name: "Bed frame — queen / king", price: 60 },
+        { id: "dz-bunk", name: "Bunk bed", price: 80 },
+        { id: "dz-crib", name: "Crib", price: 45 },
+        { id: "dz-dresser", name: "Dresser", price: 55 },
+        { id: "dz-wardrobe", name: "Wardrobe", price: 85 },
+        { id: "dz-dining-table", name: "Dining table", price: 50 },
+        { id: "dz-desk", name: "Desk", price: 45 },
+        { id: "dz-sofa", name: "Sofa / sectional", price: 60 },
+        { id: "dz-bookshelf", name: "Bookshelf / shelving unit", price: 40 },
+        { id: "dz-entertainment", name: "Entertainment center", price: 70 },
+        { id: "dz-exercise", name: "Exercise equipment", price: 65 },
+      ];
+      const MOUNTING = [
+        { id: "mt-tv", name: "TV wall mounting", price: 150 },
+        { id: "mt-soundbar", name: "Soundbar mounting", price: 40 },
+        { id: "mt-shelf", name: "Floating shelf (per shelf)", price: 45 },
+        { id: "mt-mirror", name: "Mirror mounting", price: 55 },
+        { id: "mt-artwork", name: "Artwork / picture (per piece)", price: 30 },
+        { id: "mt-curtain", name: "Curtain rod (per window)", price: 40 },
+        { id: "mt-blinds", name: "Blinds / shades (per window)", price: 45 },
+        { id: "mt-cabinet", name: "Wall cabinet / storage unit", price: 65 },
+        { id: "mt-bike-rack", name: "Bike / storage rack", price: 50 },
+        { id: "mt-closet", name: "Closet organizer mounting", price: 75 },
       ];
       // Itemized single-item junk removal — the same per-item rate card
       // used across Haul4MeNow / DumpDesk quoting.
@@ -394,6 +433,10 @@
         }
         const aWrap = $("assembly-items");
         for (const item of ASSEMBLY) aWrap.appendChild(itemRow(item, "per piece"));
+        const dzWrap = $("disassembly-items");
+        for (const item of DISASSEMBLY) dzWrap.appendChild(itemRow(item, "per piece"));
+        const mtWrap = $("mounting-items");
+        for (const item of MOUNTING) mtWrap.appendChild(itemRow(item, "per item"));
         const mWrap = $("mattress-items");
         for (const item of MATTRESS) mWrap.appendChild(itemRow(item, "per mattress"));
         const rWrap = $("removal-items");
@@ -409,7 +452,7 @@
       function chosenItems() {
         const list = [];
         let total = 0;
-        const catalogue = state.svc === "assembly" ? ASSEMBLY : state.svc === "items" ? REMOVAL_ITEMS : MATTRESS;
+        const catalogue = state.svc === "assembly" ? ASSEMBLY : state.svc === "disassembly" ? DISASSEMBLY : state.svc === "mounting" ? MOUNTING : state.svc === "items" ? REMOVAL_ITEMS : MATTRESS;
         for (const item of catalogue) {
           const q = state.qty[item.id] || 0;
           if (q > 0) { list.push(q + " × " + item.name + " (" + money(item.price) + ")"); total += q * item.price; }
@@ -434,7 +477,7 @@
         const parts = [];
         if (state.svc === "items" && total < MIN_JOB_FEE) { total = MIN_JOB_FEE; parts.push("minimum job fee applied"); }
         if (state.heavy) { total += HEAVY_FEE; parts.push("heavy load fee (" + money(HEAVY_FEE) + ")"); }
-        const label = state.svc === "assembly" ? "Assembly" : state.svc === "items" ? "Single-item removal" : "Mattress set-up";
+        const label = state.svc === "assembly" ? "Assembly" : state.svc === "disassembly" ? "Disassembly" : state.svc === "mounting" ? "Mounting" : state.svc === "items" ? "Single-item removal" : "Mattress set-up";
         const summary = label + ": " + list.join(", ") + (parts.length ? " — " + parts.join(", ") : "");
         return { label: money(total), low: null, high: null, total, summary };
       }
@@ -538,7 +581,7 @@
             city: $("f-city").value.trim(),
             state: "CA",
             zip: $("f-zip").value.trim(),
-            service: state.svc === "removal" || state.svc === "items" ? "junk-removal" : state.svc === "assembly" ? "assembly" : "mattress-install",
+            service: state.svc === "removal" || state.svc === "items" ? "junk-removal" : state.svc === "assembly" ? "assembly" : state.svc === "disassembly" ? "disassembly" : state.svc === "mounting" ? "mounting" : "mattress-install",
             description,
             windowDate: state.day,
             windowSlot: state.slot,
@@ -629,6 +672,8 @@
           $("svc-removal").classList.toggle("hidden", state.svc !== "removal");
           $("svc-items").classList.toggle("hidden", state.svc !== "items");
           $("svc-assembly").classList.toggle("hidden", state.svc !== "assembly");
+          $("svc-disassembly").classList.toggle("hidden", state.svc !== "disassembly");
+          $("svc-mounting").classList.toggle("hidden", state.svc !== "mounting");
           $("svc-mattress").classList.toggle("hidden", state.svc !== "mattress");
           refreshEstimate();
         });
