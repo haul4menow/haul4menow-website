@@ -14,7 +14,7 @@
 //   exists  ->  ./data/haul4menow.db (local dev).
 //
 // Owner gate: the queue actions (listQuotes, updateQuote, updateBlock,
-// setPaymentLink, deletePaymentLink) require the OWNER_PASSWORD env var
+// setPaymentLink, deletePaymentLink, updateDriverLocation) require the OWNER_PASSWORD env var
 // when it is set — HTTP Basic auth (any username, password = the env
 // value), an `x-owner-password` header, or args.ownerPassword. The
 // public actions (submitQuote, submitPartnerInquiry, getWindows,
@@ -35,6 +35,19 @@
 // notice and its API stays closed. Jobs live in the dispatch_jobs
 // table in the same SQLite database; job photos are stored on the
 // persistent disk next to the database file.
+//
+// Customer order pages (added 2026-12-19, ported from the Muse
+// artifact's server so the customer tracking link works on this
+// standalone server too): every quote/order carries an unguessable
+// `customer_token`; the site's page at #/track/<token> shows that one
+// order through `getCustomerOrder`, and `findCustomerOrder` powers
+// the Track my order lookup (reference + phone — it issues a token
+// on first lookup for orders saved before tokens existed).
+// `updateDriverLocation` (owner-gated, like the other queue actions)
+// stores Dispatch's live driver position on the quote row; the
+// customer page maps it only while a report exists, and completing
+// or archiving the job clears it. Nothing is ever simulated. The
+// older `trackorder` action for the /order PWA is unchanged.
 
 "use strict";
 
@@ -224,6 +237,37 @@ if (!seeded) {
   }
 }
 
+// ---------------------------------------------------------------- customer tracking migration (Dec 19, 2026)
+// The quotes table gains the customer-token and driver-position
+// fields the customer order page needs. Existing databases (created
+// before these fields existed) are upgraded in place: columns are
+// added only when missing, and every order that does not have a
+// customer token yet is backfilled with one, so links work for
+// orders placed before this change. Idempotent — after the first
+// run there is nothing left to add or backfill.
+{
+  const cols = db
+    .prepare("PRAGMA table_info(quotes)")
+    .all()
+    .map((c) => c.name);
+  const addCol = (name, type) => {
+    if (!cols.includes(name))
+      db.exec(`ALTER TABLE quotes ADD COLUMN ${name} ${type}`);
+  };
+  addCol("customer_token", "TEXT");
+  addCol("driver_lat", "REAL");
+  addCol("driver_lng", "REAL");
+  addCol("driver_location_at", "INTEGER");
+  // 36 lowercase hex chars from SQLite's CSPRNG — same token shape
+  // as newCustomerToken() below.
+  db.prepare(
+    "UPDATE quotes SET customer_token = lower(hex(randomblob(18))) WHERE customer_token IS NULL"
+  ).run();
+  db.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS quotes_customer_token_unique ON quotes (customer_token)"
+  );
+}
+
 // ---------------------------------------------------------------- helpers
 
 const SLOTS = [
@@ -231,7 +275,19 @@ const SLOTS = [
   { slot: "12-4", label: "12–4 PM" },
   { slot: "4-8", label: "4–8 PM" },
 ];
-const QUOTE_STATUSES = ["new", "contacted", "scheduled", "completed", "archived"];
+// en_route / in_progress added Dec 19, 2026 with the customer order
+// page: they drive the "Driver on the way" / "In progress" steps of
+// the customer status tracker and are set from the owner queue (or
+// by updateDriverLocation, which moves a scheduled job to en_route).
+const QUOTE_STATUSES = [
+  "new",
+  "contacted",
+  "scheduled",
+  "en_route",
+  "in_progress",
+  "completed",
+  "archived",
+];
 const PAYMENT_STATUSES = ["unpaid", "link_sent", "paid", "refunded", "waived"];
 
 function fail(status, message) {
@@ -242,6 +298,33 @@ function fail(status, message) {
 
 function referenceFor(id) {
   return `H4M-${String(id).padStart(4, "0")}`;
+}
+
+// A fresh unguessable token for an order's customer link (36 hex
+// chars from the platform CSPRNG — same shape as the startup
+// backfill's randomblob tokens).
+function newCustomerToken() {
+  return crypto.randomBytes(18).toString("hex");
+}
+
+// Phone comparison for the Track my order lookup: digits only, and a
+// match when the numbers are equal or one is a suffix of the other
+// (so a saved "(555) 010-0100" matches a typed "555-0100" and vice
+// versa). At least 7 digits are required on both sides.
+function phonesMatch(saved, given) {
+  const a = String(saved ?? "").replace(/\D/g, "");
+  const b = String(given ?? "").replace(/\D/g, "");
+  if (a.length < 7 || b.length < 7) return false;
+  return a === b || a.endsWith(b) || b.endsWith(a);
+}
+
+// Parses a typed reference ("H4M-0002", "H4M-2", or a bare number)
+// into the quote id it names, or null when it names nothing.
+function parseReference(reference) {
+  const m = /^(?:H4M[-\s]?)?(\d{1,9})$/i.exec(String(reference ?? "").trim());
+  if (!m) return null;
+  const id = Number.parseInt(m[1], 10);
+  return Number.isFinite(id) && id > 0 ? id : null;
 }
 
 // Today (YYYY-MM-DD) in America/Los_Angeles, via Intl — no date libs.
@@ -289,6 +372,12 @@ function rowToQuote(r) {
     paymentAmount: r.payment_amount,
     paymentLinkUrl: r.payment_link_url,
     paymentRef: r.payment_ref,
+    customerToken: r.customer_token ?? null,
+    driverLat: r.driver_lat ?? null,
+    driverLng: r.driver_lng ?? null,
+    driverLocationAt: r.driver_location_at
+      ? new Date(r.driver_location_at).toISOString()
+      : null,
     notes: r.notes,
     created_at: r.created_at,
     createdAt: new Date(r.created_at).toISOString(),
@@ -350,13 +439,14 @@ const actions = {
         paymentLinkUrl = link.url;
       }
     }
+    const customerToken = newCustomerToken();
     const info = db
       .prepare(
         `INSERT INTO quotes (kind, name, phone, email, street, city, state, zip,
            service, customer_type, description, window_date, window_slot,
            load_size, material, estimate_low, estimate_high, estimate_total,
-           payment_amount, payment_link_url, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           payment_amount, payment_link_url, customer_token, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         kind,
@@ -379,12 +469,14 @@ const actions = {
         estimateTotal,
         paymentAmount,
         paymentLinkUrl,
+        customerToken,
         Date.now()
       );
     const id = Number(info.lastInsertRowid);
     return {
       id,
       reference: referenceFor(id),
+      token: customerToken,
       paymentLinkUrl,
       paymentAmount,
     };
@@ -426,14 +518,15 @@ const actions = {
     ]
       .filter(Boolean)
       .join("\n");
+    const customerToken = newCustomerToken();
     const info = db
       .prepare(
         `INSERT INTO quotes (kind, name, phone, email, street, city, state, zip,
            service, customer_type, description, window_date, window_slot,
            load_size, material, estimate_low, estimate_high, estimate_total,
-           payment_amount, payment_link_url, created_at)
+           payment_amount, payment_link_url, customer_token, created_at)
          VALUES ('quote', ?, ?, ?, '', '', '', '', ?, 'PARTNER', ?, NULL, NULL,
-           NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?)`
+           NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`
       )
       .run(
         contactName,
@@ -441,10 +534,11 @@ const actions = {
         contactEmail,
         `partner-${String(args.programType ?? "")}`,
         description,
+        customerToken,
         Date.now()
       );
     const id = Number(info.lastInsertRowid);
-    return { id, reference: referenceFor(id) };
+    return { id, reference: referenceFor(id), token: customerToken };
   },
 
   // 2. Rolling 31-day pickup-window calendar.
@@ -507,6 +601,101 @@ const actions = {
     };
   },
 
+  // 2c. Customer order page: the full view of ONE order, found by its
+  // unguessable customer link token — job details, pickup window and
+  // address, estimate and final price, the real queue status for the
+  // tracker, the driver's live reported position when Dispatch is
+  // sharing one, and the order's Stripe payment link and status.
+  // (Ported from the Muse artifact's getCustomerOrder, Dec 19, 2026.
+  // This server stores no job coordinates, so jobLat/jobLng are null;
+  // livemode follows this server's STRIPE_LIVEMODE env, the same
+  // value getPaymentLinks reports.)
+  getcustomerorder(args) {
+    const token = String(args.token ?? "").trim();
+    const row = token
+      ? db.prepare("SELECT * FROM quotes WHERE customer_token = ?").get(token)
+      : undefined;
+    if (!row)
+      throw fail(
+        404,
+        "That order link does not match any order. Check the link and try again, or look your order up with your reference and phone number."
+      );
+    // The Pay button uses the order's own stored link when the owner
+    // set one on the order; otherwise the stored Stripe link for the
+    // amount due (final price when set, else the estimate total), or
+    // the any-amount fallback link.
+    let paymentLinkUrl = row.payment_link_url;
+    if (!paymentLinkUrl) {
+      const due = row.payment_amount ?? row.estimate_total;
+      if (due != null && due > 0) {
+        const link = findPaymentLink(due);
+        if (link) paymentLinkUrl = link.url;
+      }
+    }
+    // Live tracking is shown only while a driver position is actually
+    // stored for the job; a finished or archived job never shows one.
+    const finished = row.status === "completed" || row.status === "archived";
+    return {
+      reference: referenceFor(row.id),
+      kind: row.kind,
+      name: row.name,
+      service: row.service,
+      description: row.description,
+      street: row.street,
+      city: row.city,
+      state: row.state,
+      zip: row.zip,
+      windowDate: row.window_date,
+      windowSlot: row.window_slot,
+      loadSize: row.load_size,
+      material: row.material,
+      estimateLow: row.estimate_low,
+      estimateHigh: row.estimate_high,
+      estimateTotal: row.estimate_total,
+      status: row.status,
+      paymentStatus: row.payment_status,
+      paymentAmount: row.payment_amount,
+      paymentLinkUrl,
+      livemode: STRIPE_LIVEMODE,
+      jobLat: null,
+      jobLng: null,
+      driverLat: finished ? null : row.driver_lat,
+      driverLng: finished ? null : row.driver_lng,
+      driverLocationAt:
+        finished || !row.driver_location_at
+          ? null
+          : new Date(row.driver_location_at).toISOString(),
+      created_at: new Date(row.created_at).toISOString(),
+    };
+  },
+
+  // 2d. Track my order lookup: given an order reference (H4M-0002)
+  // and the phone number on the order, returns that order's customer
+  // link token when both match the saved record. A single generic
+  // error covers every mismatch so the lookup never reveals which
+  // part was wrong. (Ported from the Muse artifact's
+  // findCustomerOrder, Dec 19, 2026.)
+  findcustomerorder(args) {
+    const notFound =
+      "We could not find an order with that reference and phone number. Check both and try again — the phone number must be the one on the order.";
+    const id = parseReference(args.reference);
+    if (id == null) throw fail(404, notFound);
+    const row = db
+      .prepare("SELECT id, phone, customer_token FROM quotes WHERE id = ?")
+      .get(id);
+    if (!row || !phonesMatch(row.phone, args.phone)) throw fail(404, notFound);
+    let token = row.customer_token;
+    if (!token) {
+      // Orders saved before customer tokens existed get one on their
+      // first successful lookup, so the link works for them too. (The
+      // startup migration already backfills these; this is the
+      // belt-and-braces path if a row is ever missing one.)
+      token = newCustomerToken();
+      db.prepare("UPDATE quotes SET customer_token = ? WHERE id = ?").run(token, id);
+    }
+    return { token, reference: referenceFor(id) };
+  },
+
   // 3. Owner queue: all requests/orders, newest first, counts per status.
   listquotes(args) {
     const status = String(args.status ?? "all");
@@ -516,7 +705,16 @@ const actions = {
         : db
             .prepare("SELECT * FROM quotes WHERE status = ? ORDER BY id DESC")
             .all(status);
-    const counts = { new: 0, contacted: 0, scheduled: 0, completed: 0, archived: 0, all: 0 };
+    const counts = {
+      new: 0,
+      contacted: 0,
+      scheduled: 0,
+      en_route: 0,
+      in_progress: 0,
+      completed: 0,
+      archived: 0,
+      all: 0,
+    };
     for (const r of db.prepare("SELECT status, COUNT(*) AS n FROM quotes GROUP BY status").all()) {
       counts[r.status] = Number(r.n);
       counts.all += Number(r.n);
@@ -539,6 +737,13 @@ const actions = {
       if (!QUOTE_STATUSES.includes(args.status))
         throw fail(400, `Unknown status: ${args.status}`);
       set("status", args.status);
+      // A finished or shelved job stops sharing its driver's location
+      // — the customer page goes back to the tracker alone.
+      if (args.status === "completed" || args.status === "archived") {
+        set("driver_lat", null);
+        set("driver_lng", null);
+        set("driver_location_at", null);
+      }
     }
     if (args.notes !== undefined) set("notes", String(args.notes));
     if (args.windowDate !== undefined) set("window_date", args.windowDate || null);
@@ -630,6 +835,50 @@ const actions = {
     db.prepare("DELETE FROM payment_links WHERE amount = ?").run(amount);
     return { ok: true, amount };
   },
+
+  // 9. Dispatch driver-location report (owner-gated — see
+  // OWNER_ACTIONS): pass the quote id with lat/lng to start or update
+  // the share (a scheduled job moves to en_route, since a sharing
+  // driver is on the way), or pass null lat/lng to stop sharing. The
+  // customer page maps the position only while one is stored — it is
+  // never simulated. (Ported from the Muse artifact's
+  // updateDriverLocation, Dec 19, 2026.)
+  updatedriverlocation(args) {
+    const id = Number(args.id);
+    const hasLat = args.lat !== undefined && args.lat !== null;
+    const hasLng = args.lng !== undefined && args.lng !== null;
+    if (hasLat !== hasLng)
+      throw fail(400, "Send both latitude and longitude, or neither.");
+    const row = db.prepare("SELECT status FROM quotes WHERE id = ?").get(id);
+    if (!row) throw fail(404, "That job is not in the queue.");
+    if (!hasLat) {
+      db.prepare(
+        "UPDATE quotes SET driver_lat = NULL, driver_lng = NULL, driver_location_at = NULL WHERE id = ?"
+      ).run(id);
+    } else {
+      const lat = Number(args.lat);
+      const lng = Number(args.lng);
+      if (
+        !Number.isFinite(lat) ||
+        lat < -90 ||
+        lat > 90 ||
+        !Number.isFinite(lng) ||
+        lng < -180 ||
+        lng > 180
+      )
+        throw fail(400, "That position is not valid.");
+      if (row.status === "scheduled") {
+        db.prepare(
+          "UPDATE quotes SET driver_lat = ?, driver_lng = ?, driver_location_at = ?, status = 'en_route' WHERE id = ?"
+        ).run(lat, lng, Date.now(), id);
+      } else {
+        db.prepare(
+          "UPDATE quotes SET driver_lat = ?, driver_lng = ?, driver_location_at = ? WHERE id = ?"
+        ).run(lat, lng, Date.now(), id);
+      }
+    }
+    return { ok: true };
+  },
 };
 
 const OWNER_ACTIONS = new Set([
@@ -638,6 +887,7 @@ const OWNER_ACTIONS = new Set([
   "updateblock",
   "setpaymentlink",
   "deletepaymentlink",
+  "updatedriverlocation",
 ]);
 
 function ownerAuthorized(req, args) {
