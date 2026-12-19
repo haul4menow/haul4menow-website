@@ -48,6 +48,25 @@
 // customer page maps it only while a report exists, and completing
 // or archiving the job clears it. Nothing is ever simulated. The
 // older `trackorder` action for the /order PWA is unchanged.
+//
+// Per-order Stripe payment links (v18, added 2026-12-19): when the
+// STRIPE_SECRET_KEY env var is set, setting or changing an order's
+// final price in the owner queue also creates a Stripe Payment Link
+// for exactly that amount (the "Haul4MeNow Job Payment" product),
+// so the customer's Pay button opens a Stripe page with the total
+// already locked in instead of the generic any-amount link where
+// the customer types the amount. The generated link is stored on
+// the order row (stripe_link_url / stripe_link_id /
+// stripe_link_amount) and getCustomerOrder prefers it whenever it
+// matches the amount due. A price change deactivates the old link
+// and creates a fresh one; clearing the price or completing /
+// archiving the order deactivates it. Without the key — or if any
+// Stripe call fails — behavior is exactly the pre-v18 behavior: the
+// price is still saved and the stored/global payment links remain
+// the fallback. The key is only ever sent as the Authorization
+// header to the Stripe API (base overridable via STRIPE_API_BASE,
+// default https://api.stripe.com — used by the local tests); it is
+// never logged and never returned in any response.
 
 "use strict";
 
@@ -79,6 +98,12 @@ const PHOTOS_DIR = path.join(path.dirname(DB_PATH), "dispatch-photos");
 fs.mkdirSync(PHOTOS_DIR, { recursive: true });
 const STRIPE_ACCOUNT_NAME = process.env.STRIPE_ACCOUNT_NAME || "Haul4MeNow";
 const STRIPE_LIVEMODE = String(process.env.STRIPE_LIVEMODE || "false") === "true";
+// v18: secret key for automatic per-order Payment Links. Empty =
+// feature off, pre-v18 fallback behavior. Never logged.
+const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || "";
+const STRIPE_API_BASE = (
+  process.env.STRIPE_API_BASE || "https://api.stripe.com"
+).replace(/\/+$/, "");
 
 // ---------------------------------------------------------------- schema
 
@@ -268,6 +293,28 @@ if (!seeded) {
   );
 }
 
+// ---------------------------------------------------------------- per-order Stripe link migration (v18, Dec 19, 2026)
+// The quotes table gains the fields for the generated per-order
+// Stripe Payment Link: its URL, its Stripe id (plink_…), and the
+// dollar amount it was created for (so the customer page only
+// serves it while it still matches the amount due). Same
+// add-only-when-missing pattern as the migration above; nothing is
+// backfilled — orders get a generated link the next time the owner
+// sets or changes their price while STRIPE_SECRET_KEY is set.
+{
+  const cols = db
+    .prepare("PRAGMA table_info(quotes)")
+    .all()
+    .map((c) => c.name);
+  const addCol = (name, type) => {
+    if (!cols.includes(name))
+      db.exec(`ALTER TABLE quotes ADD COLUMN ${name} ${type}`);
+  };
+  addCol("stripe_link_url", "TEXT");
+  addCol("stripe_link_id", "TEXT");
+  addCol("stripe_link_amount", "REAL");
+}
+
 // ---------------------------------------------------------------- helpers
 
 const SLOTS = [
@@ -371,6 +418,9 @@ function rowToQuote(r) {
     paymentStatus: r.payment_status,
     paymentAmount: r.payment_amount,
     paymentLinkUrl: r.payment_link_url,
+    stripeLinkUrl: r.stripe_link_url ?? null,
+    stripeLinkId: r.stripe_link_id ?? null,
+    stripeLinkAmount: r.stripe_link_amount ?? null,
     paymentRef: r.payment_ref,
     customerToken: r.customer_token ?? null,
     driverLat: r.driver_lat ?? null,
@@ -391,6 +441,149 @@ function findPaymentLink(amount) {
     .get(Number(amount));
   if (exact) return exact;
   return db.prepare("SELECT * FROM payment_links WHERE amount = 0").get() || null;
+}
+
+// ---------------------------------------------------------------- Stripe per-order payment links (v18)
+//
+// Plain HTTPS calls to the Stripe API (built-in fetch, form-encoded
+// bodies — no dependencies). The secret key rides only in the
+// Authorization header; it is never logged and never stored.
+
+const STRIPE_PRODUCT_NAME = "Haul4MeNow Job Payment";
+
+async function stripeApi(method, pathName, params) {
+  const init = {
+    method,
+    headers: { authorization: `Bearer ${STRIPE_SECRET_KEY}` },
+    // A stuck Stripe call must not hang the owner's price save.
+    signal: AbortSignal.timeout(10_000),
+  };
+  if (params) {
+    init.headers["content-type"] = "application/x-www-form-urlencoded";
+    init.body = new URLSearchParams(params).toString();
+  }
+  const res = await fetch(`${STRIPE_API_BASE}/v1${pathName}`, init);
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    /* non-JSON error page — the status below is what gets logged */
+  }
+  if (!res.ok) {
+    const msg = (json && json.error && json.error.message) || `HTTP ${res.status}`;
+    throw new Error(`Stripe ${method} ${pathName} failed: ${msg}`);
+  }
+  return json;
+}
+
+// The "Haul4MeNow Job Payment" product the per-order links sell:
+// found by name in the Stripe account on first use (its id is then
+// cached in the meta table), or created when the account does not
+// have it yet.
+async function stripeProductId() {
+  const cached = db
+    .prepare("SELECT value FROM meta WHERE key = 'stripe_product_id'")
+    .get();
+  if (cached && cached.value) return cached.value;
+  const list = await stripeApi("GET", "/products?active=true&limit=100");
+  const found = ((list && list.data) || []).find(
+    (p) => p && p.name === STRIPE_PRODUCT_NAME
+  );
+  const created = found
+    ? found
+    : await stripeApi("POST", "/products", { name: STRIPE_PRODUCT_NAME });
+  if (!created || !created.id)
+    throw new Error("Stripe did not return a product id.");
+  db.prepare(
+    `INSERT INTO meta (key, value) VALUES ('stripe_product_id', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run(created.id);
+  return created.id;
+}
+
+// Creates a fresh Payment Link for exactly `amountDollars` (a new
+// Price on the shared product, then a link selling one of it).
+// Returns { id, url }.
+async function createStripePaymentLink(row, amountDollars) {
+  const productId = await stripeProductId();
+  const price = await stripeApi("POST", "/prices", {
+    product: productId,
+    currency: "usd",
+    unit_amount: String(Math.round(Number(amountDollars) * 100)),
+    "metadata[quote_id]": String(row.id),
+  });
+  if (!price || !price.id) throw new Error("Stripe did not return a price id.");
+  const link = await stripeApi("POST", "/payment_links", {
+    "line_items[0][price]": price.id,
+    "line_items[0][quantity]": "1",
+    "metadata[quote_id]": String(row.id),
+    "metadata[reference]": referenceFor(row.id),
+  });
+  if (!link || !link.id || !link.url)
+    throw new Error("Stripe did not return a payment link.");
+  return { id: link.id, url: link.url };
+}
+
+async function deactivateStripePaymentLink(linkId) {
+  await stripeApi("POST", `/payment_links/${encodeURIComponent(linkId)}`, {
+    active: "false",
+  });
+}
+
+// Best-effort upkeep of one order's generated link after an owner
+// update has already been saved by the caller. NEVER throws: a
+// Stripe failure is logged and the order keeps its saved price,
+// with the stored/global links as the fallback, exactly as before
+// v18. No-op when STRIPE_SECRET_KEY is not set.
+async function syncStripeLinkForQuote(id) {
+  if (!STRIPE_SECRET_KEY) return;
+  const row = db.prepare("SELECT * FROM quotes WHERE id = ?").get(id);
+  if (!row) return;
+  const finished = row.status === "completed" || row.status === "archived";
+  const amount = row.payment_amount == null ? null : Number(row.payment_amount);
+  let deactivatedOld = false;
+  try {
+    // No live link should exist for a finished order or one with
+    // no price: retire any stored link and drop the stored copy so
+    // the customer page never serves a dead URL.
+    if (finished || amount == null || !(amount > 0)) {
+      if (row.stripe_link_id) {
+        await deactivateStripePaymentLink(row.stripe_link_id);
+        db.prepare(
+          "UPDATE quotes SET stripe_link_url = NULL, stripe_link_id = NULL, stripe_link_amount = NULL WHERE id = ?"
+        ).run(id);
+      }
+      return;
+    }
+    // Already a generated link for exactly this amount — in sync.
+    if (
+      row.stripe_link_url &&
+      row.stripe_link_id &&
+      Number(row.stripe_link_amount) === amount
+    )
+      return;
+    if (row.stripe_link_id) {
+      await deactivateStripePaymentLink(row.stripe_link_id);
+      deactivatedOld = true;
+    }
+    const created = await createStripePaymentLink(row, amount);
+    db.prepare(
+      "UPDATE quotes SET stripe_link_url = ?, stripe_link_id = ?, stripe_link_amount = ? WHERE id = ?"
+    ).run(created.url, created.id, amount, id);
+  } catch (err) {
+    console.error(
+      `[stripe] payment-link upkeep for ${referenceFor(id)} failed: ${err.message}`
+    );
+    // If the old link was already retired but its replacement could
+    // not be created, drop the stored copy so the customer page
+    // falls back to the stored links instead of serving a dead one.
+    if (deactivatedOld) {
+      db.prepare(
+        "UPDATE quotes SET stripe_link_url = NULL, stripe_link_id = NULL, stripe_link_amount = NULL WHERE id = ?"
+      ).run(id);
+    }
+  }
 }
 
 function slotStatus(date, slot) {
@@ -620,13 +813,21 @@ const actions = {
         404,
         "That order link does not match any order. Check the link and try again, or look your order up with your reference and phone number."
       );
-    // The Pay button uses the order's own stored link when the owner
-    // set one on the order; otherwise the stored Stripe link for the
-    // amount due (final price when set, else the estimate total), or
-    // the any-amount fallback link.
-    let paymentLinkUrl = row.payment_link_url;
+    // The Pay button uses, first, the order's generated per-order
+    // Stripe link (v18) when one exists for exactly the amount due —
+    // that is the amount-locked link for this price. Otherwise the
+    // order's own stored link when the owner set one on the order;
+    // otherwise the stored Stripe link for the amount due (final
+    // price when set, else the estimate total), or the any-amount
+    // fallback link.
+    const due = row.payment_amount ?? row.estimate_total;
+    let paymentLinkUrl =
+      row.stripe_link_url &&
+      due != null &&
+      Number(row.stripe_link_amount) === Number(due)
+        ? row.stripe_link_url
+        : row.payment_link_url;
     if (!paymentLinkUrl) {
-      const due = row.payment_amount ?? row.estimate_total;
       if (due != null && due > 0) {
         const link = findPaymentLink(due);
         if (link) paymentLinkUrl = link.url;
@@ -723,7 +924,7 @@ const actions = {
   },
 
   // 4. Update one queue entry (partial fields).
-  updatequote(args) {
+  async updatequote(args) {
     const id = Number(args.id);
     const row = db.prepare("SELECT * FROM quotes WHERE id = ?").get(id);
     if (!row) throw fail(404, "That queue entry no longer exists.");
@@ -769,6 +970,14 @@ const actions = {
     if (args.paymentRef !== undefined) set("payment_ref", String(args.paymentRef));
     if (sets.length) {
       db.prepare(`UPDATE quotes SET ${sets.join(", ")} WHERE id = ?`).run(...vals, id);
+    }
+    // v18: when this call touched the price or the status, bring
+    // the order's generated Stripe payment link in step with what
+    // was just saved (create / replace / retire). No-op without a
+    // Stripe key, and it never fails this action — the update above
+    // stands either way (see syncStripeLinkForQuote).
+    if (args.paymentAmount !== undefined || args.status !== undefined) {
+      await syncStripeLinkForQuote(id);
     }
     return rowToQuote(db.prepare("SELECT * FROM quotes WHERE id = ?").get(id));
   },
@@ -1314,7 +1523,7 @@ const server = http.createServer(async (req, res) => {
       body += c;
       if (body.length > 1_000_000) req.destroy();
     });
-    req.on("end", () => {
+    req.on("end", async () => {
       let parsed;
       try {
         parsed = JSON.parse(body || "{}");
@@ -1334,7 +1543,10 @@ const server = http.createServer(async (req, res) => {
         );
       }
       try {
-        const data = fn(args);
+        // Awaited: most actions are synchronous (awaiting a plain
+        // value is a no-op); updateQuote is async since v18 because
+        // it may talk to the Stripe API.
+        const data = await fn(args);
         return sendJson(res, 200, { data });
       } catch (err) {
         return sendJson(res, err.status || 500, {
